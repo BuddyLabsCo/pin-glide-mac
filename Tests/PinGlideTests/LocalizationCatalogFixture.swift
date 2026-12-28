@@ -6,7 +6,7 @@ struct LocalizedCopyEntry {
   let zhHans: String
 }
 
-let localizationCatalogEntries: [LocalizedCopyEntry] = [
+let localizationCatalogBaseEntries: [LocalizedCopyEntry] = [
   LocalizedCopyEntry(
     key: "ai.action.hide",
     en: "Hide",
@@ -142,36 +142,6 @@ let localizationCatalogEntries: [LocalizedCopyEntry] = [
     key: "main.retry",
     en: "Retry",
     zhHans: "重试",
-  ),
-  LocalizedCopyEntry(
-    key: "menu.app",
-    en: "Pin Glide",
-    zhHans: "鹊信",
-  ),
-  LocalizedCopyEntry(
-    key: "menu.edit",
-    en: "Edit",
-    zhHans: "编辑",
-  ),
-  LocalizedCopyEntry(
-    key: "menu.open",
-    en: "Open Pin Glide",
-    zhHans: "打开鹊信",
-  ),
-  LocalizedCopyEntry(
-    key: "menu.quit",
-    en: "Quit Pin Glide",
-    zhHans: "退出鹊信",
-  ),
-  LocalizedCopyEntry(
-    key: "menu.settings",
-    en: "Settings…",
-    zhHans: "设置…",
-  ),
-  LocalizedCopyEntry(
-    key: "menu.window",
-    en: "Window",
-    zhHans: "窗口",
   ),
   LocalizedCopyEntry(
     key: "pairing.action.refresh_qr",

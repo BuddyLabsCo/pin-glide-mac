@@ -2,6 +2,7 @@ import AppKit
 
 extension SettingsWindowController {
   public func windowWillClose(_ notification: Notification) {
+    isClosing = true
     broadcastTransientCleanup()
     onClose?()
   }

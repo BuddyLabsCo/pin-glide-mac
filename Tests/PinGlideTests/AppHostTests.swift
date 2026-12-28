@@ -13,6 +13,14 @@ struct AppHostTests {
     #expect(NSApp.delegate is TestingAppDelegate)
   }
 
+  @Test("AppDelegate keeps running after last window closes and forwards reopen")
+  @MainActor
+  func appDelegateWindowReopenContract() {
+    let delegate = AppDelegate()
+    #expect(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+    #expect(delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+  }
+
   @Test("Bundle metadata matches the macOS host contract")
   func bundleMetadata() throws {
     let info = try #require(Bundle.main.infoDictionary)

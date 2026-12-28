@@ -98,6 +98,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   public private(set) var requiresScrolling = false
   public private(set) var desiredContentHeight: CGFloat = 0
   public var onClose: (() -> Void)?
+  var isClosing = false
 
   let scrollView: SettingsScrollView
   private let hostingController: NSHostingController<AnyView>
@@ -220,7 +221,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   }
 
   public var isVisible: Bool {
-    window?.isVisible ?? false
+    !isClosing && (window?.isVisible ?? false)
   }
 
   public var currentContentHeight: CGFloat {
@@ -228,6 +229,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   }
 
   public func show() {
+    isClosing = false
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
   }

@@ -93,19 +93,13 @@ public final class HostSettingsStore: Sendable {
   }
 
   public func save(_ settings: HostSettings) throws {
-    guard HostSettings.isValidPopupDuration(settings.popupDurationSeconds) else {
-      throw HostSettingsStoreError.invalidDuration(settings.popupDurationSeconds)
+    let normalized = try Self.validated(settings)
+    try state.withLock { state in
+      try saveLocked(normalized, state: &state)
     }
-    if let display = settings.popupDisplay, display <= 0 {
-      throw HostSettingsStoreError.invalidPopupDisplay(display)
-    }
-    let normalized = HostSettings(
-      language: settings.language,
-      launchAtLoginInitialized: settings.launchAtLoginInitialized,
-      popupDurationSeconds: settings.popupDurationSeconds,
-      popupDisplay: settings.popupDisplay,
-      shortcut: settings.shortcut
-    )
+  }
+
+  public func update(_ mutate: @escaping @Sendable (inout HostSettings) -> Void) throws {
     try state.withLock { state in
       let current = readFromDisk()
       guard current.isWritable else {
@@ -113,15 +107,44 @@ public final class HostSettingsStore: Sendable {
         state.cachedState = current.state
         throw HostSettingsStoreError.readOnly(current.state)
       }
-      let data = HostSettingsJSON.encode(normalized)
-      do {
-        try writeAtomically(data)
-      } catch {
-        throw HostSettingsStoreError.writeFailed(String(describing: error))
-      }
-      state.cachedSettings = normalized
-      state.cachedState = .valid
+      var updated = current.settings
+      mutate(&updated)
+      let normalized = try Self.validated(updated)
+      try saveLocked(normalized, state: &state)
     }
+  }
+
+  private static func validated(_ settings: HostSettings) throws -> HostSettings {
+    guard HostSettings.isValidPopupDuration(settings.popupDurationSeconds) else {
+      throw HostSettingsStoreError.invalidDuration(settings.popupDurationSeconds)
+    }
+    if let display = settings.popupDisplay, display <= 0 {
+      throw HostSettingsStoreError.invalidPopupDisplay(display)
+    }
+    return HostSettings(
+      language: settings.language,
+      launchAtLoginInitialized: settings.launchAtLoginInitialized,
+      popupDurationSeconds: settings.popupDurationSeconds,
+      popupDisplay: settings.popupDisplay,
+      shortcut: settings.shortcut
+    )
+  }
+
+  private func saveLocked(_ normalized: HostSettings, state: inout State) throws {
+    let current = readFromDisk()
+    guard current.isWritable else {
+      state.cachedSettings = HostSettings()
+      state.cachedState = current.state
+      throw HostSettingsStoreError.readOnly(current.state)
+    }
+    let data = HostSettingsJSON.encode(normalized)
+    do {
+      try writeAtomically(data)
+    } catch {
+      throw HostSettingsStoreError.writeFailed(String(describing: error))
+    }
+    state.cachedSettings = normalized
+    state.cachedState = .valid
   }
 
   private func readFromDisk() -> HostSettingsLoadResult {

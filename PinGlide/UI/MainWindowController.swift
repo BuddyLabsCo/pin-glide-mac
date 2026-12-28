@@ -6,6 +6,7 @@ import SwiftUI
 public final class MainWindowController: NSWindowController, NSWindowDelegate {
   public private(set) var contentSize: CGSize
   public var onClose: (() -> Void)?
+  private var isClosing = false
 
   public convenience init(
     rootView: AnyView? = nil,
@@ -50,10 +51,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   public var isVisible: Bool {
-    window?.isVisible ?? false
+    !isClosing && (window?.isVisible ?? false)
   }
 
   public func show() {
+    isClosing = false
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
   }
@@ -68,6 +70,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   public func windowWillClose(_ notification: Notification) {
+    isClosing = true
     onClose?()
   }
 
