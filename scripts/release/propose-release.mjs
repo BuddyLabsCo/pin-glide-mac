@@ -1,0 +1,448 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { requireOptionValue } from "../quality/options.mjs";
+
+export const DEFAULT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+export const VERSION_FILE = "Config/Version.xcconfig";
+export const CHANGELOG_FILE = "CHANGELOG.md";
+export const AUTO_RELEASE_BRANCH = "auto-release";
+export const BASE_BRANCH = "main";
+export const INITIAL_VERSION = "0.1.0";
+
+const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+export function compareSemver(left, right) {
+  if (!SEMVER_RE.test(left) || !SEMVER_RE.test(right)) {
+    throw new Error(`Invalid SemVer comparison: '${left}' vs '${right}'`);
+  }
+  const a = left.split(".").map((part) => Number.parseInt(part, 10));
+  const b = right.split(".").map((part) => Number.parseInt(part, 10));
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return a[index] > b[index] ? 1 : -1;
+  }
+  return 0;
+}
+
+export function bumpPatch(version) {
+  if (!SEMVER_RE.test(version)) throw new Error(`Invalid SemVer version '${version}'`);
+  const [major, minor, patch] = version.split(".").map((part) => Number.parseInt(part, 10));
+  return `${major}.${minor}.${patch + 1}`;
+}
+
+export function parseVersionXcconfig(text) {
+  const match = /^\s*MARKETING_VERSION\s*=\s*(\S+)\s*$/m.exec(text ?? "");
+  if (!match) throw new Error("Config/Version.xcconfig is missing MARKETING_VERSION.");
+  const version = match[1];
+  if (!SEMVER_RE.test(version)) {
+    throw new Error(`MARKETING_VERSION '${version}' must be SemVer X.Y.Z.`);
+  }
+  return version;
+}
+
+export function resolveCurrentProjectVersion(text, marketingVersion = null) {
+  const match = /^\s*CURRENT_PROJECT_VERSION\s*=\s*(.+?)\s*$/m.exec(text ?? "");
+  if (!match) throw new Error("Config/Version.xcconfig is missing CURRENT_PROJECT_VERSION.");
+  const raw = match[1].trim();
+  if (raw === "$(MARKETING_VERSION)") {
+    return marketingVersion ?? parseVersionXcconfig(text);
+  }
+  return raw;
+}
+
+export function updateVersionXcconfig(text, version) {
+  if (!SEMVER_RE.test(version)) throw new Error(`Invalid SemVer version '${version}'`);
+  if (!/^\s*MARKETING_VERSION\s*=/m.test(text ?? "")) {
+    throw new Error("Config/Version.xcconfig is missing MARKETING_VERSION.");
+  }
+  let updated = text.replace(/^(\s*MARKETING_VERSION\s*=\s*).*$/m, `$1${version}`);
+  const current = /^\s*CURRENT_PROJECT_VERSION\s*=\s*(.+?)\s*$/m.exec(updated);
+  if (current && current[1].trim() !== "$(MARKETING_VERSION)") {
+    updated = updated.replace(
+      /^(\s*CURRENT_PROJECT_VERSION\s*=\s*).*$/m,
+      `$1${version}`,
+    );
+  }
+  return updated;
+}
+
+export function computeTargetVersion({
+  currentVersion,
+  releasedVersions = [],
+  remoteProposalVersion = null,
+}) {
+  if (!SEMVER_RE.test(currentVersion)) {
+    throw new Error(`Invalid current version '${currentVersion}'`);
+  }
+  const released = new Set(releasedVersions.filter((version) => SEMVER_RE.test(version)));
+  let target;
+  if (released.has(currentVersion)) {
+    target = bumpPatch(currentVersion);
+  } else if (compareSemver(currentVersion, INITIAL_VERSION) > 0) {
+    target = currentVersion;
+  } else {
+    target = INITIAL_VERSION;
+  }
+  if (remoteProposalVersion && SEMVER_RE.test(remoteProposalVersion)) {
+    if (compareSemver(remoteProposalVersion, target) > 0) {
+      target = remoteProposalVersion;
+    }
+  }
+  return target;
+}
+
+export function updateChangelog(text, version, date) {
+  if (!SEMVER_RE.test(version)) throw new Error(`Invalid SemVer version '${version}'`);
+  const normalized = String(text ?? "").replace(/\r\n/g, "\n");
+  if (new RegExp(`^## \\[v?${version.replace(/\./g, "\\.")}\\]`, "m").test(normalized)) {
+    return normalized;
+  }
+  const unreleasedHeading = "## [Unreleased]";
+  const headingIndex = normalized.indexOf(unreleasedHeading);
+  if (headingIndex !== -1) {
+    const afterHeading = headingIndex + unreleasedHeading.length;
+    const nextSection = normalized.indexOf("\n## [", afterHeading);
+    const unreleasedBody = (
+      nextSection === -1 ? normalized.slice(afterHeading) : normalized.slice(afterHeading, nextSection)
+    ).trim();
+    const body = unreleasedBody || `### Changed\n\n- Release v${version}.`;
+    const prefix = normalized.slice(0, headingIndex);
+    const suffix = nextSection === -1 ? "" : normalized.slice(nextSection);
+    return `${prefix}${unreleasedHeading}\n\n## [${version}] - ${date}\n\n${body}\n${suffix}`;
+  }
+  const section = `## [${version}] - ${date}\n\n### Changed\n\n- Release v${version}.\n`;
+  return `${normalized.trimEnd()}\n\n${section}`;
+}
+
+export function checkVersionConsistency({ versionFile, changelog, expectedVersion = null }) {
+  const version = parseVersionXcconfig(versionFile);
+  const resolved = resolveCurrentProjectVersion(versionFile, version);
+  if (resolved !== version) {
+    throw new Error(
+      `CURRENT_PROJECT_VERSION (${resolved}) must match MARKETING_VERSION (${version}).`,
+    );
+  }
+  if (expectedVersion && version !== expectedVersion) {
+    throw new Error(`MARKETING_VERSION ${version} does not match expected ${expectedVersion}.`);
+  }
+  const heading = new RegExp(`^## \\[v?${version.replace(/\./g, "\\.")}\\](?:\\s|$)`, "m");
+  if (!heading.test(String(changelog ?? ""))) {
+    throw new Error(`CHANGELOG.md has no section for version ${version}.`);
+  }
+  return { version, resolved };
+}
+
+export function parseReleasedVersions(lsRemoteOutput) {
+  const versions = [];
+  for (const line of String(lsRemoteOutput ?? "").split(/\r?\n/)) {
+    const match = /\trefs\/tags\/v(\S+)$/.exec(line.trim());
+    if (match && SEMVER_RE.test(match[1])) versions.push(match[1]);
+  }
+  return [...new Set(versions)].sort(compareSemver);
+}
+
+export function parseRemoteBranchSha(lsRemoteOutput) {
+  const line = String(lsRemoteOutput ?? "")
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .find(Boolean);
+  return line ? line.split(/\s+/)[0] : "";
+}
+
+export function proposalTitle(version) {
+  return `chore: propose release v${version}`;
+}
+
+export function proposalBody(version) {
+  return [
+    `## Release Proposal v${version}`,
+    "",
+    `- Bumps \`${VERSION_FILE}\` to \`${version}\`.`,
+    `- Updates \`${CHANGELOG_FILE}\` for release \`v${version}\`.`,
+    "",
+    "This pull request is maintained automatically by `buddylabs-release-bot`.",
+    "",
+  ].join("\n");
+}
+
+export function assertReleaseProposalRace({
+  openPullRequests,
+  observedRemoteSha,
+  currentRemoteSha,
+}) {
+  if (!Array.isArray(openPullRequests)) {
+    throw new Error("gh pr list did not return an array.");
+  }
+  if (openPullRequests.length > 1) {
+    throw new Error(
+      `Race detected: found ${openPullRequests.length} open ${AUTO_RELEASE_BRANCH} -> ${BASE_BRANCH} pull requests.`,
+    );
+  }
+  if (observedRemoteSha !== currentRemoteSha) {
+    throw new Error(
+      `Race detected: remote ${AUTO_RELEASE_BRANCH} branch moved from '${observedRemoteSha || "<none>"}' to '${currentRemoteSha || "<none>"}' while preparing the Release Proposal.`,
+    );
+  }
+  return openPullRequests[0] ?? null;
+}
+
+export function defaultRun(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    cwd: options.cwd ?? DEFAULT_ROOT,
+    env: options.env ?? process.env,
+    encoding: "utf8",
+    input: options.input,
+    maxBuffer: 32 * 1024 * 1024,
+    stdio: [options.input === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    const detail = [result.stderr, result.stdout].filter(Boolean).join("\n").trim();
+    throw new Error(
+      `${command} ${args.join(" ")} failed (${result.status})${detail ? `: ${detail}` : ""}`,
+    );
+  }
+  return result.stdout ?? "";
+}
+
+export function readRemoteProposalState({ rootDir, run = defaultRun, remote = "origin" }) {
+  const branchList = run(
+    "git",
+    ["ls-remote", remote, `refs/heads/${AUTO_RELEASE_BRANCH}`],
+    { cwd: rootDir, capture: true },
+  );
+  const sha = parseRemoteBranchSha(branchList);
+  if (!sha) return { sha: "", version: null };
+  run("git", ["fetch", "--no-tags", remote, AUTO_RELEASE_BRANCH], {
+    cwd: rootDir,
+    capture: true,
+  });
+  const versionFile = run("git", ["show", `FETCH_HEAD:${VERSION_FILE}`], {
+    cwd: rootDir,
+    capture: true,
+  });
+  return { sha, version: parseVersionXcconfig(versionFile) };
+}
+
+export function listReleasedVersions({ rootDir, run = defaultRun, remote = "origin" }) {
+  const output = run("git", ["ls-remote", "--tags", "--refs", remote], {
+    cwd: rootDir,
+    capture: true,
+  });
+  return parseReleasedVersions(output);
+}
+
+export function listOpenAutoReleasePullRequests({ rootDir, repo, run = defaultRun, gh = "gh" }) {
+  const output = run(
+    gh,
+    [
+      "pr",
+      "list",
+      "--repo",
+      repo,
+      "--head",
+      AUTO_RELEASE_BRANCH,
+      "--base",
+      BASE_BRANCH,
+      "--state",
+      "open",
+      "--json",
+      "number,title,body,url",
+    ],
+    { cwd: rootDir, capture: true },
+  );
+  return JSON.parse(output || "[]");
+}
+
+export function maintainReleaseProposal({
+  rootDir = DEFAULT_ROOT,
+  repo,
+  run = defaultRun,
+  gh = "gh",
+  remote = "origin",
+  date = new Date().toISOString().slice(0, 10),
+  log = () => {},
+} = {}) {
+  if (!repo) throw new Error("Repository (owner/name) is required.");
+  const mainVersionText = readFileSync(join(rootDir, VERSION_FILE), "utf8");
+  const mainChangelog = readFileSync(join(rootDir, CHANGELOG_FILE), "utf8");
+  const currentVersion = parseVersionXcconfig(mainVersionText);
+  const releasedVersions = listReleasedVersions({ rootDir, run, remote });
+  const remoteState = readRemoteProposalState({ rootDir, run, remote });
+  const targetVersion = computeTargetVersion({
+    currentVersion,
+    releasedVersions,
+    remoteProposalVersion: remoteState.version,
+  });
+  log(
+    `Preparing Release Proposal v${targetVersion} from main ${currentVersion} (remote auto-release ${remoteState.version ?? "<none>"}).`,
+  );
+
+  run("git", ["checkout", "-B", AUTO_RELEASE_BRANCH], { cwd: rootDir, capture: true });
+  writeFileSync(
+    join(rootDir, VERSION_FILE),
+    updateVersionXcconfig(mainVersionText, targetVersion),
+    "utf8",
+  );
+  const nextChangelog = updateChangelog(mainChangelog, targetVersion, date);
+  writeFileSync(join(rootDir, CHANGELOG_FILE), nextChangelog, "utf8");
+  checkVersionConsistency({
+    versionFile: updateVersionXcconfig(mainVersionText, targetVersion),
+    changelog: nextChangelog,
+    expectedVersion: targetVersion,
+  });
+
+  run("git", ["add", "--", VERSION_FILE, CHANGELOG_FILE], { cwd: rootDir, capture: true });
+  const staged = run("git", ["diff", "--cached", "--name-only"], { cwd: rootDir, capture: true })
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .sort();
+  const ownedFiles = [CHANGELOG_FILE, VERSION_FILE].sort();
+  if (staged.length === 0 || staged.some((file) => !ownedFiles.includes(file))) {
+    throw new Error(
+      `Release Proposal must only own ${VERSION_FILE} and ${CHANGELOG_FILE}; staged [${staged.join(", ")}].`,
+    );
+  }
+  const title = proposalTitle(targetVersion);
+  run("git", ["commit", "-m", title], { cwd: rootDir, capture: true });
+  const commitSha = run("git", ["rev-parse", "HEAD"], { cwd: rootDir, capture: true }).trim();
+
+  const latestBranchSha = parseRemoteBranchSha(
+    run("git", ["ls-remote", remote, `refs/heads/${AUTO_RELEASE_BRANCH}`], {
+      cwd: rootDir,
+      capture: true,
+    }),
+  );
+  const openPullRequests = listOpenAutoReleasePullRequests({ rootDir, repo, run, gh });
+  const existingPullRequest = assertReleaseProposalRace({
+    openPullRequests,
+    observedRemoteSha: remoteState.sha,
+    currentRemoteSha: latestBranchSha,
+  });
+
+  run(
+    "git",
+    [
+      "push",
+      `--force-with-lease=refs/heads/${AUTO_RELEASE_BRANCH}:${remoteState.sha}`,
+      remote,
+      `HEAD:refs/heads/${AUTO_RELEASE_BRANCH}`,
+    ],
+    { cwd: rootDir, capture: true },
+  );
+
+  const body = proposalBody(targetVersion);
+  if (existingPullRequest) {
+    run(
+      gh,
+      [
+        "pr",
+        "edit",
+        String(existingPullRequest.number),
+        "--repo",
+        repo,
+        "--title",
+        title,
+        "--body",
+        body,
+      ],
+      { cwd: rootDir, capture: true },
+    );
+  } else {
+    run(
+      gh,
+      [
+        "pr",
+        "create",
+        "--repo",
+        repo,
+        "--base",
+        BASE_BRANCH,
+        "--head",
+        AUTO_RELEASE_BRANCH,
+        "--title",
+        title,
+        "--body",
+        body,
+      ],
+      { cwd: rootDir, capture: true },
+    );
+  }
+  return {
+    version: targetVersion,
+    tag: `v${targetVersion}`,
+    title,
+    commitSha,
+    pullRequest: existingPullRequest ? "updated" : "created",
+    pullRequestNumber: existingPullRequest?.number ?? null,
+  };
+}
+
+export function parseCliArgs(argv, env = process.env) {
+  const parsed = {
+    checkVersion: false,
+    expectedVersion: null,
+    rootDir: DEFAULT_ROOT,
+    repo: env.GITHUB_REPOSITORY ?? null,
+    date: new Date().toISOString().slice(0, 10),
+    help: false,
+  };
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === "--check-version") {
+      parsed.checkVersion = true;
+    } else if (arg === "-h" || arg === "--help") {
+      parsed.help = true;
+    } else if (arg === "--expected-version") {
+      parsed.expectedVersion = requireOptionValue(argv, index, arg);
+      index += 1;
+    } else if (arg === "--root") {
+      parsed.rootDir = resolve(requireOptionValue(argv, index, arg));
+      index += 1;
+    } else if (arg === "--repo") {
+      parsed.repo = requireOptionValue(argv, index, arg);
+      index += 1;
+    } else if (arg === "--date") {
+      parsed.date = requireOptionValue(argv, index, arg);
+      index += 1;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+  return parsed;
+}
+
+const USAGE = `Usage:
+  node scripts/release/propose-release.mjs [--root <repo>] [--repo <owner/name>] [--date YYYY-MM-DD]
+  node scripts/release/propose-release.mjs --check-version [--expected-version X.Y.Z]`;
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  try {
+    const args = parseCliArgs(process.argv.slice(2));
+    if (args.help) {
+      console.log(USAGE);
+    } else if (args.checkVersion) {
+      const result = checkVersionConsistency({
+        versionFile: readFileSync(join(args.rootDir, VERSION_FILE), "utf8"),
+        changelog: readFileSync(join(args.rootDir, CHANGELOG_FILE), "utf8"),
+        expectedVersion: args.expectedVersion,
+      });
+      console.log(`Version ${result.version} is consistent with Config/Version.xcconfig and CHANGELOG.md.`);
+    } else {
+      const result = maintainReleaseProposal({
+        rootDir: args.rootDir,
+        repo: args.repo,
+        date: args.date,
+        log: (message) => console.log(message),
+      });
+      console.log(
+        `Release Proposal v${result.version} ${result.pullRequest} at ${result.commitSha}`,
+      );
+    }
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

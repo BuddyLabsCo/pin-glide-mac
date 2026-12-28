@@ -1,0 +1,343 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import {
+  assertReleaseProposalRace,
+  bumpPatch,
+  checkVersionConsistency,
+  compareSemver,
+  computeTargetVersion,
+  maintainReleaseProposal,
+  parseReleasedVersions,
+  parseRemoteBranchSha,
+  proposalBody,
+  proposalTitle,
+  updateChangelog,
+  updateVersionXcconfig,
+} from "./propose-release.mjs";
+
+const VERSION_FILE = "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = $(MARKETING_VERSION)\n";
+const CHANGELOG_FILE = `# Changelog
+
+All notable changes to Pin Glide for macOS are documented in this file.
+
+## [Unreleased]
+
+### Added
+
+- Bootstrap Core FFI sync and quality gates.
+`;
+
+test("computeTargetVersion starts at 0.1.0, bumps patches after release, and preserves higher maintainer/remote bumps", () => {
+  assert.equal(computeTargetVersion({ currentVersion: "0.1.0" }), "0.1.0");
+  assert.equal(
+    computeTargetVersion({ currentVersion: "0.1.0", releasedVersions: [] }),
+    "0.1.0",
+  );
+  assert.equal(
+    computeTargetVersion({ currentVersion: "0.1.0", releasedVersions: ["0.1.0"] }),
+    "0.1.1",
+  );
+  assert.equal(
+    computeTargetVersion({ currentVersion: "0.2.0", releasedVersions: ["0.1.0"] }),
+    "0.2.0",
+  );
+  assert.equal(
+    computeTargetVersion({ currentVersion: "1.0.0", releasedVersions: [] }),
+    "1.0.0",
+  );
+  assert.equal(
+    computeTargetVersion({
+      currentVersion: "0.1.0",
+      releasedVersions: ["0.1.0"],
+      remoteProposalVersion: "0.1.5",
+    }),
+    "0.1.5",
+  );
+  assert.equal(
+    computeTargetVersion({
+      currentVersion: "0.2.0",
+      releasedVersions: ["0.1.0"],
+      remoteProposalVersion: "0.1.1",
+    }),
+    "0.2.0",
+  );
+  assert.equal(bumpPatch("1.2.9"), "1.2.10");
+  assert.equal(compareSemver("0.2.0", "0.1.9"), 1);
+  assert.throws(() => computeTargetVersion({ currentVersion: "1.0" }), /Invalid current version/);
+});
+
+test("updateVersionXcconfig and updateChangelog bump only owned fields and are idempotent", () => {
+  assert.equal(
+    updateVersionXcconfig(VERSION_FILE, "0.1.1"),
+    "MARKETING_VERSION = 0.1.1\nCURRENT_PROJECT_VERSION = $(MARKETING_VERSION)\n",
+  );
+  assert.equal(
+    updateVersionXcconfig(
+      "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = 0.1.0\n",
+      "0.2.0",
+    ),
+    "MARKETING_VERSION = 0.2.0\nCURRENT_PROJECT_VERSION = 0.2.0\n",
+  );
+
+  const bumped = updateChangelog(CHANGELOG_FILE, "0.1.0", "2026-12-28");
+  assert.match(bumped, /^## \[Unreleased\]\n\n## \[0\.1\.0\] - 2026-12-28\n\n### Added\n\n- Bootstrap/m);
+  assert.equal(updateChangelog(bumped, "0.1.0", "2026-12-29"), bumped);
+
+  const emptyUnreleased = "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-28\n\n### Added\n\n- x\n";
+  const next = updateChangelog(emptyUnreleased, "0.1.1", "2026-12-29");
+  assert.match(next, /## \[0\.1\.1\] - 2026-12-29\n\n### Changed\n\n- Release v0\.1\.1\./);
+
+  const noUnreleased = "# Changelog\n\n## [0.1.0] - 2026-12-28\n\n### Added\n\n- x\n";
+  assert.match(
+    updateChangelog(noUnreleased, "0.1.1", "2026-12-29"),
+    /## \[0\.1\.1\] - 2026-12-29\n\n### Changed/,
+  );
+});
+
+test("checkVersionConsistency requires matching MARKETING_VERSION, CURRENT_PROJECT_VERSION, and changelog section", () => {
+  const changelog = updateChangelog(CHANGELOG_FILE, "0.1.0", "2026-12-28");
+  assert.deepEqual(
+    checkVersionConsistency({ versionFile: VERSION_FILE, changelog, expectedVersion: "0.1.0" }),
+    { version: "0.1.0", resolved: "0.1.0" },
+  );
+  assert.throws(
+    () =>
+      checkVersionConsistency({
+        versionFile: "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = 0.0.9\n",
+        changelog,
+      }),
+    /CURRENT_PROJECT_VERSION/,
+  );
+  assert.throws(
+    () => checkVersionConsistency({ versionFile: VERSION_FILE, changelog: "# Changelog\n" }),
+    /no section for version/,
+  );
+  assert.throws(
+    () => checkVersionConsistency({ versionFile: VERSION_FILE, changelog, expectedVersion: "0.2.0" }),
+    /does not match expected 0\.2\.0/,
+  );
+});
+
+test("remote parsing and race guards reject multiple PRs and moved auto-release branches", () => {
+  assert.deepEqual(
+    parseReleasedVersions(
+      [
+        "aaa\trefs/tags/v0.1.0",
+        "bbb\trefs/tags/v0.2.0",
+        "ccc\trefs/tags/not-a-version",
+      ].join("\n"),
+    ),
+    ["0.1.0", "0.2.0"],
+  );
+  assert.equal(parseRemoteBranchSha("abc123\trefs/heads/auto-release\n"), "abc123");
+  assert.equal(parseRemoteBranchSha(""), "");
+  const pr = { number: 7, title: "chore: propose release v0.1.0" };
+  assert.equal(
+    assertReleaseProposalRace({
+      openPullRequests: [pr],
+      observedRemoteSha: "abc",
+      currentRemoteSha: "abc",
+    }),
+    pr,
+  );
+  assert.equal(
+    assertReleaseProposalRace({
+      openPullRequests: [],
+      observedRemoteSha: "",
+      currentRemoteSha: "",
+    }),
+    null,
+  );
+  assert.throws(
+    () =>
+      assertReleaseProposalRace({
+        openPullRequests: [pr, { number: 8 }],
+        observedRemoteSha: "abc",
+        currentRemoteSha: "abc",
+      }),
+    /Race detected.*2 open/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseProposalRace({
+        openPullRequests: [],
+        observedRemoteSha: "abc",
+        currentRemoteSha: "def",
+      }),
+    /branch moved/,
+  );
+  assert.equal(proposalTitle("0.1.0"), "chore: propose release v0.1.0");
+  assert.match(proposalBody("0.1.0"), /Config\/Version\.xcconfig/);
+});
+
+function makeGitFixture() {
+  const root = mkdtempSync(join(tmpdir(), "pin-glide-release-"));
+  const remote = join(root, "remote.git");
+  const repo = join(root, "repo");
+  const git = (cwd, ...args) => {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+    if (result.status !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${result.stderr}`);
+    }
+    return result.stdout.trim();
+  };
+  mkdirSync(remote);
+  git(remote, "init", "--bare", "-q");
+  mkdirSync(repo);
+  git(repo, "init", "-q", "-b", "main");
+  git(repo, "config", "user.name", "Fixture");
+  git(repo, "config", "user.email", "fixture@example.com");
+  git(repo, "config", "commit.gpgsign", "false");
+  mkdirSync(join(repo, "Config"), { recursive: true });
+  writeFileSync(join(repo, "Config", "Version.xcconfig"), VERSION_FILE);
+  writeFileSync(join(repo, "CHANGELOG.md"), CHANGELOG_FILE);
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "initial");
+  git(repo, "remote", "add", "origin", remote);
+  git(repo, "push", "-q", "origin", "main");
+  return { root, remote, repo, git };
+}
+
+function realGitWithGh(ghHandler) {
+  return (command, args, options = {}) => {
+    if (command === "gh") return ghHandler(args, options);
+    const result = spawnSync(command, args, {
+      cwd: options.cwd,
+      env: options.env ?? process.env,
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+      throw new Error(`${command} ${args.join(" ")} failed: ${result.stderr}`);
+    }
+    return result.stdout ?? "";
+  };
+}
+
+test("maintainReleaseProposal creates the initial v0.1.0 proposal with force-with-lease and gh pr create", () => {
+  const fixture = makeGitFixture();
+  const ghCalls = [];
+  const run = realGitWithGh((args) => {
+    ghCalls.push(args);
+    if (args[0] === "pr" && args[1] === "list") return "[]";
+    return "";
+  });
+  try {
+    const result = maintainReleaseProposal({
+      rootDir: fixture.repo,
+      repo: "BuddyLabsCo/pin-glide-mac",
+      run,
+      date: "2026-12-28",
+    });
+    assert.equal(result.version, "0.1.0");
+    assert.equal(result.title, "chore: propose release v0.1.0");
+    assert.equal(result.pullRequest, "created");
+    assert.match(fixture.git(fixture.repo, "log", "-1", "--pretty=%s"), /chore: propose release v0\.1\.0/);
+    const pushedVersion = fixture.git(
+      fixture.remote,
+      "show",
+      "refs/heads/auto-release:Config/Version.xcconfig",
+    );
+    assert.match(pushedVersion, /MARKETING_VERSION = 0\.1\.0/);
+    const pushedChangelog = fixture.git(
+      fixture.remote,
+      "show",
+      "refs/heads/auto-release:CHANGELOG.md",
+    );
+    assert.match(pushedChangelog, /## \[0\.1\.0\] - 2026-12-28/);
+    const create = ghCalls.find((args) => args[0] === "pr" && args[1] === "create");
+    assert.ok(create);
+    assert.equal(create[create.indexOf("--title") + 1], "chore: propose release v0.1.0");
+    assert.ok(create.includes("--head"));
+    assert.equal(create[create.indexOf("--head") + 1], "auto-release");
+    assert.equal(create[create.indexOf("--base") + 1], "main");
+
+    // After v0.1.0 is released, main remains 0.1.0 and the next proposal bumps to 0.1.1.
+    fixture.git(fixture.repo, "checkout", "-q", "main");
+    fixture.git(fixture.repo, "tag", "v0.1.0");
+    fixture.git(fixture.repo, "push", "-q", "origin", "v0.1.0");
+    ghCalls.length = 0;
+    const second = maintainReleaseProposal({
+      rootDir: fixture.repo,
+      repo: "BuddyLabsCo/pin-glide-mac",
+      run: realGitWithGh((args) => {
+        ghCalls.push(args);
+        if (args[0] === "pr" && args[1] === "list") {
+          return JSON.stringify([{ number: 7, title: "chore: propose release v0.1.0" }]);
+        }
+        return "";
+      }),
+      date: "2026-12-29",
+    });
+    assert.equal(second.version, "0.1.1");
+    assert.equal(second.pullRequest, "updated");
+    assert.equal(second.pullRequestNumber, 7);
+    const edit = ghCalls.find((args) => args[0] === "pr" && args[1] === "edit");
+    assert.equal(edit[2], "7");
+    assert.equal(edit[edit.indexOf("--title") + 1], "chore: propose release v0.1.1");
+    const leasedVersion = fixture.git(
+      fixture.remote,
+      "show",
+      "refs/heads/auto-release:Config/Version.xcconfig",
+    );
+    assert.match(leasedVersion, /MARKETING_VERSION = 0\.1\.1/);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("maintainReleaseProposal refuses to push when gh reports multiple open auto-release PRs", () => {
+  const fixture = makeGitFixture();
+  const run = realGitWithGh((args) => {
+    if (args[0] === "pr" && args[1] === "list") {
+      return JSON.stringify([{ number: 1 }, { number: 2 }]);
+    }
+    return "";
+  });
+  try {
+    assert.throws(
+      () =>
+        maintainReleaseProposal({
+          rootDir: fixture.repo,
+          repo: "BuddyLabsCo/pin-glide-mac",
+          run,
+          date: "2026-12-28",
+        }),
+      /Race detected.*2 open/,
+    );
+    const branches = spawnSync("git", ["ls-remote", "--heads", fixture.remote, "auto-release"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.equal(branches, "");
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("check-version CLI helper validates the repository files after a proposal", () => {
+  const fixture = makeGitFixture();
+  try {
+    const versionFile = readFileSync(join(fixture.repo, "Config", "Version.xcconfig"), "utf8");
+    const changelog = readFileSync(join(fixture.repo, "CHANGELOG.md"), "utf8");
+    assert.throws(
+      () => checkVersionConsistency({ versionFile, changelog }),
+      /no section for version 0\.1\.0/,
+    );
+    const proposalChangelog = updateChangelog(changelog, "0.1.0", "2026-12-28");
+    assert.equal(
+      checkVersionConsistency({
+        versionFile: updateVersionXcconfig(versionFile, "0.1.0"),
+        changelog: proposalChangelog,
+      }).version,
+      "0.1.0",
+    );
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});

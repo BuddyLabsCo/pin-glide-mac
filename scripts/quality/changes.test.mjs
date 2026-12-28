@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { classifyChanges, detectChanges, isMacOSPath, parseNulPaths } from "./changes.mjs";
+import { classifyChanges, detectChanges, isMacOSPath, isPackagingPath, parseNulPaths } from "./changes.mjs";
 
 test("documentation and meta changes do not trigger macOS jobs", () => {
   for (const path of [
@@ -146,6 +146,46 @@ test("CI workflow wires Fast Checks, path-routed macOS, macOS 15, and the CI gat
   assert.match(workflow, /github\.base_ref == 'main'/);
   assert.match(workflow, /if: always\(\)/);
   assert.match(workflow, /CI_JOBS_JSON:\s*\$\{\{\s*toJSON\(needs\)\s*\}\}/);
+});
+
+test("packaging classification gates DMG builds on packaging, config, resources, Core, release, and workflow paths", () => {
+  for (const path of [
+    "packaging/macos/build.mjs",
+    "packaging/macos/verify-package.mjs",
+    "packaging/macos/README.md",
+    "Config/Version.xcconfig",
+    "PinGlide/Resources/Info.plist",
+    "PinGlide/Resources/InfoPlist.xcstrings",
+    "scripts/core/sync.mjs",
+    "scripts/release/propose-release.mjs",
+    ".github/workflows/ci.yml",
+    ".github/workflows/development-packaging.yml",
+    ".github/workflows/production-release.yml",
+    "project.yml",
+    "core.lock.json",
+  ]) {
+    assert.equal(isPackagingPath(path), true, path);
+  }
+  for (const path of ["PinGlide/App/main.swift", "docs/distribution.md", "README.md", "Tests/PinGlideTests/AppHostTests.swift"]) {
+    assert.equal(isPackagingPath(path), false, path);
+  }
+  assert.deepEqual(classifyChanges(["docs/distribution.md"], "packaging"), { packaging: false });
+  assert.deepEqual(classifyChanges(["PinGlide/Resources/Info.plist"], "packaging"), { packaging: true });
+  assert.equal(isMacOSPath("scripts/release/propose-release.mjs"), true);
+  assert.equal(isMacOSPath(".github/workflows/auto-release-pr.yml"), true);
+});
+
+test("failed git classification fails open for packaging too", () => {
+  const directory = mkdtempSync(join(tmpdir(), "pin-glide-packaging-classify-"));
+  try {
+    const result = detectChanges({ baseSha: "", headSha: "", cwd: directory });
+    assert.equal(result.macos, true);
+    const packaging = detectChanges({ baseSha: "", headSha: "", cwd: directory, category: "packaging" });
+    assert.equal(packaging.packaging, true);
+    assert.equal(packaging.failOpen, true);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 test("CLI --base and --head accept empty strings and fail open", () => {

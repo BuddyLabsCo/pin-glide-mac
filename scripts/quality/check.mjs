@@ -539,7 +539,7 @@ export function runProjectCheck({
 
 export function collectNodeTestFiles(rootDir = DEFAULT_ROOT) {
   const files = [];
-  for (const relDir of ["scripts/core", "scripts/quality"]) {
+  for (const relDir of ["scripts/core", "scripts/quality", "scripts/release", "packaging/macos"]) {
     const dir = join(rootDir, relDir);
     if (!existsSync(dir)) continue;
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -554,7 +554,9 @@ export function collectNodeTestFiles(rootDir = DEFAULT_ROOT) {
 export function runNodeTests({ rootDir = DEFAULT_ROOT, run = defaultRun, nodePath = process.execPath } = {}) {
   const files = collectNodeTestFiles(rootDir);
   if (files.length === 0) {
-    throw new Error("No Node test suites were found under scripts/core or scripts/quality.");
+    throw new Error(
+      "No Node test suites were found under scripts/core, scripts/quality, scripts/release, or packaging/macos.",
+    );
   }
   run(nodePath, ["--test", ...files], { cwd: rootDir });
   return { testFiles: files.length };

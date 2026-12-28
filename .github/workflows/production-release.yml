@@ -1,0 +1,120 @@
+name: Production Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+  actions: read
+  attestations: read
+
+jobs:
+  configuration:
+    name: Verify release proposal and environment scope
+    runs-on: ubuntu-24.04
+    outputs:
+      plan: ${{ steps.configure.outputs.plan }}
+      version: ${{ steps.configure.outputs.version }}
+      tag: ${{ steps.configure.outputs.tag }}
+      commit_sha: ${{ steps.configure.outputs.commit_sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+
+      - name: Plan production release
+        id: configure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: node packaging/macos/production-publication.mjs configure --root . --github-output "$GITHUB_OUTPUT"
+
+  package:
+    name: Package and publish immutable release
+    needs: [configuration]
+    if: needs.configuration.outputs.plan != 'skip'
+    runs-on: macos-26
+    environment: production
+    concurrency:
+      group: production-release
+      cancel-in-progress: false
+      queue: max
+    env:
+      PINGLIDE_SERVICE_URL: ${{ vars.PINGLIDE_SERVICE_URL }}
+      APPLE_DEVELOPER_ID_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12_BASE64 }}
+      APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+      APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
+      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.configuration.outputs.commit_sha }}
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+
+      - name: Select Xcode 26.x
+        if: needs.configuration.outputs.plan == 'build'
+        run: node scripts/quality/select-xcode.mjs --strict
+
+      - name: Install pinned quality tools
+        if: needs.configuration.outputs.plan == 'build'
+        run: node scripts/quality/install-tools.mjs
+
+      - name: Hydrate Receiver Core with verified attestations
+        if: needs.configuration.outputs.plan == 'build'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/core/sync.mjs --verify-attestation --no-cache
+
+      - name: Build production release candidate
+        if: needs.configuration.outputs.plan == 'build'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node packaging/macos/build.mjs --candidate --commit-sha "${{ needs.configuration.outputs.commit_sha }}" --output-dir target/production-release-candidate
+
+      - name: Verify production release candidate
+        if: needs.configuration.outputs.plan == 'build'
+        run: node packaging/macos/verify-package.mjs --dmg "target/production-release-candidate/$(node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync("target/production-release-candidate/release-candidate.json","utf8"));process.stdout.write(c.dmg_filename)')" --root .
+
+      - name: Upload production release candidate artifact
+        if: needs.configuration.outputs.plan == 'build'
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-release-candidate
+          path: |
+            target/production-release-candidate/Pin-Glide-arm64*.dmg
+            target/production-release-candidate/SHA256SUMS.txt
+            target/production-release-candidate/release-candidate.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Recover verified release candidate artifact
+        if: needs.configuration.outputs.plan == 'recover'
+        id: recover
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: production-release-candidate
+          path: target/production-release-candidate
+
+      - name: Publish draft-first immutable GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: |
+          ARGS=(--root . --version "${{ needs.configuration.outputs.version }}" --tag "${{ needs.configuration.outputs.tag }}" --commit-sha "${{ needs.configuration.outputs.commit_sha }}")
+          if [ -f target/production-release-candidate/release-candidate.json ]; then
+            ARGS+=(--candidate-dir target/production-release-candidate)
+          fi
+          node packaging/macos/production-publication.mjs publish "${ARGS[@]}"
