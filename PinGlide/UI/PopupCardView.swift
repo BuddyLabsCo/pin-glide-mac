@@ -8,9 +8,8 @@ struct PopupCardView: View {
 
   var body: some View {
     let reduce = reduceMotion.reduceMotion
-    let bodyHeight = PopupCardHeightCalculator.bodyViewportHeight(for: state.body)
     ZStack(alignment: .topLeading) {
-      card(bodyHeight: bodyHeight, reduceMotion: reduce)
+      card(reduceMotion: reduce)
         .offset(
           x: PopupLayoutMetrics.closeButtonOverhang,
           y: PopupLayoutMetrics.closeButtonOverhang
@@ -18,24 +17,23 @@ struct PopupCardView: View {
       closeButton(reduceMotion: reduce)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    .contentShape(Rectangle())
-    .onHover { state.isHovered = $0 }
+    .allowsHitTesting(!state.isDismissing)
   }
 
-  private func card(bodyHeight: CGFloat, reduceMotion: Bool) -> some View {
+  private func card(reduceMotion: Bool) -> some View {
     VStack(alignment: .leading, spacing: 0) {
       header(reduceMotion: reduceMotion)
         .frame(height: PopupLayoutMetrics.headerHeight)
-      otpSection
+      otpSection(reduceMotion: reduceMotion)
       PopupBodyScrollView(
         text: state.body,
         width: PopupCardHeightCalculator.bodyWidth,
-        height: bodyHeight,
+        height: state.bodyHeight,
         onTap: { state.onDismiss?() }
       )
       .frame(
         width: PopupCardHeightCalculator.bodyWidth,
-        height: bodyHeight,
+        height: state.bodyHeight,
         alignment: .topLeading
       )
       .padding(.top, PopupLayoutMetrics.sectionSpacing)
@@ -49,23 +47,14 @@ struct PopupCardView: View {
     .padding(.bottom, PopupLayoutMetrics.bottomPadding)
     .frame(width: PopupLayoutMetrics.cardWidth, alignment: .topLeading)
     .background {
-      PinGlideColor.popupBackground
-        .pinGlideSurface(.liquidGlassPopup, cornerRadius: PinGlideRadius.popup)
+      PopupCardBackdrop()
         .contentShape(
           RoundedRectangle(cornerRadius: PinGlideRadius.popup, style: .continuous)
         )
         .onTapGesture { state.onDismiss?() }
     }
     .clipShape(RoundedRectangle(cornerRadius: PinGlideRadius.popup, style: .continuous))
-    .overlay {
-      RoundedRectangle(cornerRadius: PinGlideRadius.popup, style: .continuous)
-        .strokeBorder(PinGlideColor.popupBorder, lineWidth: 1)
-    }
-    .overlay {
-      RoundedRectangle(cornerRadius: PinGlideRadius.popup, style: .continuous)
-        .inset(by: 0.5)
-        .strokeBorder(PinGlideColor.popupOuterBorder, lineWidth: 1)
-    }
+    .overlay { PopupCardBorderOverlay() }
     .animation(otpAnimation(reduceMotion: reduceMotion), value: state.otp)
   }
 
@@ -102,23 +91,24 @@ struct PopupCardView: View {
     )
   }
 
-  private var otpSection: some View {
+  private func otpSection(reduceMotion: Bool) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      if state.hasOtp, let otp = state.otp {
-        otpCapsule(otp)
-          .padding(.top, PopupLayoutMetrics.sectionSpacing)
-      }
+      otpCapsule(reduceMotion: reduceMotion)
+        .padding(.top, PopupLayoutMetrics.sectionSpacing)
     }
     .frame(
       height: state.hasOtp ? PopupLayoutMetrics.otpSectionHeight(hasOtp: true) : 0,
       alignment: .top
     )
     .clipped()
-    .opacity(state.hasOtp ? 1 : 0)
+    .allowsHitTesting(state.hasOtp)
+    .accessibilityHidden(!state.hasOtp)
   }
 
-  private func otpCapsule(_ otp: String) -> some View {
-    ZStack(alignment: .leading) {
+  private func otpCapsule(reduceMotion: Bool) -> some View {
+    let otp = state.otp ?? ""
+    let reveal = state.hasOtp
+    return ZStack(alignment: .leading) {
       RoundedRectangle(cornerRadius: PinGlideRadius.otpCapsule, style: .continuous)
         .fill(PinGlideColor.popupOtpBackground)
         .contentShape(
@@ -138,9 +128,26 @@ struct PopupCardView: View {
           .frame(maxWidth: .infinity, alignment: .leading)
           .help(otp)
           .onTapGesture { state.onDismiss?() }
+          .opacity(reveal ? 1 : 0)
+          .offset(y: reveal ? 0 : 6)
+          .animation(
+            reduceMotion
+              ? nil
+              : .timingCurve(0.22, 1, 0.36, 1, duration: 0.28).delay(0.06),
+            value: reveal
+          )
         CopyCodeButton(label: localization.localized("popup.copy_code")) {
           state.onCopyCode?()
         }
+        .opacity(reveal ? 1 : 0)
+        .offset(x: reveal ? 0 : 8)
+        .animation(
+          reduceMotion
+            ? nil
+            : .timingCurve(0.22, 1, 0.36, 1, duration: 0.26).delay(0.11),
+          value: reveal
+        )
+        .layoutPriority(1)
       }
       .padding(.leading, 12)
       .padding(.trailing, 8)
@@ -209,6 +216,8 @@ private struct CopyCodeButton: View {
       Text(label)
         .font(.system(size: 12.5, weight: .semibold))
         .foregroundStyle(Color.white)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 13)
         .frame(height: 30)
         .background(

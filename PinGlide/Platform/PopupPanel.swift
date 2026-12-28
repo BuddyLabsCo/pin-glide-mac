@@ -36,6 +36,17 @@ final class PopupHostingView<Content: View>: NSHostingView<Content> {
   var onHoverChanged: (@MainActor (Bool) -> Void)?
   private var hoverTrackingArea: NSTrackingArea?
 
+  private var cardRect: CGRect {
+    let overhang = PopupLayoutMetrics.closeButtonOverhang
+    let originY: CGFloat = isFlipped ? overhang : 0
+    return CGRect(
+      x: overhang,
+      y: originY,
+      width: max(0, bounds.width - overhang),
+      height: max(0, bounds.height - overhang)
+    )
+  }
+
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
     true
   }
@@ -46,8 +57,8 @@ final class PopupHostingView<Content: View>: NSHostingView<Content> {
       removeTrackingArea(hoverTrackingArea)
     }
     let area = NSTrackingArea(
-      rect: bounds,
-      options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+      rect: cardRect,
+      options: [.mouseEnteredAndExited, .activeAlways],
       owner: self,
       userInfo: nil
     )
@@ -56,11 +67,29 @@ final class PopupHostingView<Content: View>: NSHostingView<Content> {
   }
 
   override func mouseEntered(with event: NSEvent) {
-    onHoverChanged?(true)
+    handleMouseEvent(event, entered: true)
   }
 
   override func mouseExited(with event: NSEvent) {
-    onHoverChanged?(false)
+    handleMouseEvent(event, entered: false)
+  }
+
+  private func handleMouseEvent(_ event: NSEvent, entered: Bool) {
+    if dispatchHoverEvent(trackingArea: event.trackingArea, entered: entered) {
+      return
+    }
+    if entered {
+      super.mouseEntered(with: event)
+    } else {
+      super.mouseExited(with: event)
+    }
+  }
+
+  @discardableResult
+  func dispatchHoverEvent(trackingArea: NSTrackingArea?, entered: Bool) -> Bool {
+    guard let hoverTrackingArea, trackingArea === hoverTrackingArea else { return false }
+    onHoverChanged?(entered)
+    return true
   }
 }
 
@@ -94,7 +123,7 @@ protocol PopupWindowHosting: AnyObject {
 
 @MainActor
 final class AppKitPopupWindowHost: PopupWindowHosting {
-  private var panels: [UInt64: PopupPanel] = [:]
+  private(set) var panels: [UInt64: PopupPanel] = [:]
   private var dismissing: Set<UInt64> = []
 
   var visibleOrders: [UInt64] {
@@ -127,7 +156,6 @@ final class AppKitPopupWindowHost: PopupWindowHosting {
         reduceMotion: reduceMotion
       ))
     hosting.sizingOptions = []
-    hosting.frame = NSRect(origin: .zero, size: targetFrame.size)
     hosting.autoresizingMask = [.width, .height]
     hosting.onHoverChanged = { [weak state] hovered in
       state?.isHovered = hovered
@@ -142,8 +170,23 @@ final class AppKitPopupWindowHost: PopupWindowHosting {
       panel.invalidateShadow()
       return
     }
+    animateEnter(panel: panel, hosting: hosting, targetFrame: targetFrame)
+  }
+
+  private func animateEnter(
+    panel: PopupPanel, hosting: PopupHostingView<PopupCardView>, targetFrame: CGRect
+  ) {
     panel.alphaValue = 0
     panel.orderFrontRegardless()
+    hosting.wantsLayer = true
+    if let layer = hosting.layer {
+      let scale = CABasicAnimation(keyPath: "transform.scale")
+      scale.fromValue = 0.98
+      scale.toValue = 1.0
+      scale.duration = PopupLayoutMetrics.enterDuration
+      scale.timingFunction = Self.easeOutCurve
+      layer.add(scale, forKey: "popupEnterScale")
+    }
     NSAnimationContext.runAnimationGroup { context in
       context.duration = PopupLayoutMetrics.enterDuration
       context.timingFunction = Self.easeOutCurve

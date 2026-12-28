@@ -30,34 +30,37 @@ extension PopupStackController {
   func hideAllUndisplayable(order newOrder: UInt64? = nil) {
     let visible = entries
     entries.removeAll()
+    var reported = Set<UInt64>()
     for entry in visible {
       if let token = entry.expiryToken {
         expiryScheduler.cancel(token)
       }
       entry.state.isDismissing = true
       try? client.popupUndisplayable(order: entry.order)
+      reported.insert(entry.order)
     }
     windowHost.dismissAllImmediately()
-    if let newOrder {
+    if let newOrder, !reported.contains(newOrder) {
       try? client.popupUndisplayable(order: newOrder)
     }
   }
 
-  func availableHeight(forDisplayID displayID: CGDirectDisplayID) -> CGFloat {
-    let topology = displayTopologyProvider()
-    let display =
-      topology.displays.first(where: { $0.displayID == displayID })
-      ?? PopupDisplayTarget.resolve(savedDisplay: 1, topology: topology)
-    if let display {
-      return PopupLayoutMetrics.availableHeight(for: display.effectiveWorkArea)
-    }
-    return PopupLayoutMetrics.maxCardHeight
+  func dismissEntry(order: UInt64, reason: PopupClose) {
+    guard entries.contains(where: { $0.order == order }) else { return }
+    let animated = !reduceMotion.reduceMotion
+    removeEntries([order], reason: reason, animated: animated)
+    reflow(
+      presenting: nil,
+      topology: displayTopologyProvider(),
+      animated: animated,
+      duration: PopupLayoutMetrics.shiftUpDuration
+    )
   }
 
   func reflow(
-    presenting newOrder: UInt64?, animated: Bool, duration: TimeInterval
+    presenting newOrder: UInt64?, topology: DisplayTopology, animated: Bool,
+    duration: TimeInterval
   ) {
-    let topology = displayTopologyProvider()
     guard !topology.displays.isEmpty else {
       hideAllUndisplayable(order: newOrder)
       return
@@ -70,6 +73,7 @@ extension PopupStackController {
         entries[index].assignedDisplayID = primary.displayID
       }
     }
+    recomputeCardHeights(in: topology)
     var frames: [UInt64: CGRect] = [:]
     var evictedOrders: [UInt64] = []
     let grouped = Dictionary(grouping: entries.indices) {
@@ -111,6 +115,25 @@ extension PopupStackController {
     }
     if !otherFrames.isEmpty {
       windowHost.updateFrames(otherFrames, animated: animated, duration: duration)
+    }
+  }
+
+  private func recomputeCardHeights(in topology: DisplayTopology) {
+    for index in entries.indices {
+      guard
+        let display = topology.displays.first(where: {
+          $0.displayID == entries[index].assignedDisplayID
+        })
+      else { continue }
+      let available = PopupLayoutMetrics.availableHeight(for: display.effectiveWorkArea)
+      let state = entries[index].state
+      let bodyHeight = PopupCardHeightCalculator.bodyViewportHeight(
+        for: state.body, hasOtp: state.hasOtp, availableHeight: available)
+      if state.bodyHeight != bodyHeight {
+        state.bodyHeight = bodyHeight
+      }
+      entries[index].cardHeight = PopupCardHeightCalculator.height(
+        for: state.body, hasOtp: state.hasOtp, availableHeight: available)
     }
   }
 }

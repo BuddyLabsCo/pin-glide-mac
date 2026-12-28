@@ -113,11 +113,24 @@ struct PopupLayoutAndTimerTests {
       for: longBody, hasOtp: true, availableHeight: 822)
     #expect(longWithOtp == 248)
     #expect(
-      PopupCardHeightCalculator.bodyViewportHeight(for: longBody)
+      PopupCardHeightCalculator.bodyViewportHeight(
+        for: longBody, hasOtp: true, availableHeight: 822)
         == PopupLayoutMetrics.maxBodyHeight)
     #expect(
       PopupCardHeightCalculator.height(
         for: longBody, hasOtp: true, availableHeight: 150) <= 150)
+  }
+
+  @Test("Body typography enforces the 1.48 line height and shares one attributed builder")
+  func bodyTypography() throws {
+    let attributed = PopupCardHeightCalculator.attributedBody("line one\nline two")
+    let paragraph = try #require(
+      attributed.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+    #expect(paragraph.minimumLineHeight == PopupLayoutMetrics.bodyLineHeight)
+    #expect(paragraph.maximumLineHeight == PopupLayoutMetrics.bodyLineHeight)
+    #expect(PopupLayoutMetrics.bodyLineHeight == 19.24)
+    let twoLines = PopupCardHeightCalculator.bodyHeight(for: "line one\nline two")
+    #expect(twoLines >= 38 && twoLines <= 40)
   }
 
   @Test("Arbitrary-precision duration parsing distinguishes reachable and unreachable values")

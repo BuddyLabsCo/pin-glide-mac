@@ -8,13 +8,12 @@ final class PopupCardState {
   let order: UInt64
   let body: String
   let senderName: String
-  let source: any PopupSourceHandle
-  let displayEpoch: UInt64
 
   var otp: String?
   var isExtracting: Bool
   var isHovered = false
   var isDismissing = false
+  var bodyHeight: CGFloat
 
   @ObservationIgnored var onCopyCode: (@MainActor () -> Void)?
   @ObservationIgnored var onDismiss: (@MainActor () -> Void)?
@@ -23,13 +22,17 @@ final class PopupCardState {
     otp?.isEmpty == false
   }
 
-  init(received: ReceivedSms, displayEpoch: UInt64) {
+  init(received: ReceivedSms) {
+    let resolvedOtp = received.otp.isEmpty ? nil : received.otp
     self.order = received.original.arrival.order
     self.body = received.original.body
     self.senderName = received.senderName
-    self.source = received.source
-    self.displayEpoch = displayEpoch
-    self.otp = received.otp.isEmpty ? nil : received.otp
+    self.otp = resolvedOtp
     self.isExtracting = false
+    self.bodyHeight = PopupCardHeightCalculator.bodyViewportHeight(
+      for: received.original.body,
+      hasOtp: resolvedOtp != nil,
+      availableHeight: PopupLayoutMetrics.maxCardHeight
+    )
   }
 }

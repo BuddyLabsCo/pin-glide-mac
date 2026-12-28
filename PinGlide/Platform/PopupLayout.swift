@@ -22,6 +22,7 @@ public enum PopupLayoutMetrics {
   public static let sectionSpacing: CGFloat = 7
   public static let bodyFontSize: CGFloat = 13
   public static let bodyLineHeightMultiple: CGFloat = 1.48
+  public static let bodyLineHeight: CGFloat = bodyFontSize * bodyLineHeightMultiple
   public static let bodyTrailingPadding: CGFloat = 4
 
   public static let enterDuration: TimeInterval = 0.21
@@ -138,18 +139,23 @@ public enum PopupCardHeightCalculator {
       - PopupLayoutMetrics.bodyTrailingPadding
   }
 
-  public static func height(of text: String, width: CGFloat) -> CGFloat {
+  public static func attributedBody(_ text: String) -> NSAttributedString {
     let paragraph = NSMutableParagraphStyle()
-    paragraph.lineHeightMultiple = PopupLayoutMetrics.bodyLineHeightMultiple
+    paragraph.minimumLineHeight = PopupLayoutMetrics.bodyLineHeight
+    paragraph.maximumLineHeight = PopupLayoutMetrics.bodyLineHeight
     paragraph.lineBreakMode = .byWordWrapping
-    let attributed = NSAttributedString(
+    return NSAttributedString(
       string: text.isEmpty ? " " : text,
       attributes: [
         .font: NSFont.systemFont(ofSize: PopupLayoutMetrics.bodyFontSize),
+        .foregroundColor: PinGlideColor.textPrimaryNSColor(),
         .paragraphStyle: paragraph,
       ]
     )
-    let bounds = attributed.boundingRect(
+  }
+
+  public static func height(of text: String, width: CGFloat) -> CGFloat {
+    let bounds = attributedBody(text).boundingRect(
       with: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude),
       options: [.usesLineFragmentOrigin, .usesFontLeading]
     )
@@ -160,17 +166,33 @@ public enum PopupCardHeightCalculator {
     height(of: text, width: bodyWidth)
   }
 
-  public static func bodyViewportHeight(for text: String) -> CGFloat {
-    min(bodyHeight(for: text), PopupLayoutMetrics.maxBodyHeight)
+  private struct HeightLimits {
+    let cap: CGFloat
+    let chrome: CGFloat
+    let bodyCap: CGFloat
+  }
+
+  private static func limits(
+    hasOtp: Bool, availableHeight: CGFloat
+  ) -> HeightLimits {
+    let cap = max(0, min(PopupLayoutMetrics.maxCardHeight, availableHeight))
+    let chrome = PopupLayoutMetrics.fixedChromeHeight(hasOtp: hasOtp)
+    let bodyCap = max(0, min(PopupLayoutMetrics.maxBodyHeight, cap - chrome))
+    return HeightLimits(cap: cap, chrome: chrome, bodyCap: bodyCap)
+  }
+
+  public static func bodyViewportHeight(
+    for text: String, hasOtp: Bool, availableHeight: CGFloat
+  ) -> CGFloat {
+    let limits = limits(hasOtp: hasOtp, availableHeight: availableHeight)
+    return min(bodyHeight(for: text), limits.bodyCap)
   }
 
   public static func height(
     for body: String, hasOtp: Bool, availableHeight: CGFloat
   ) -> CGFloat {
-    let cap = max(0, min(PopupLayoutMetrics.maxCardHeight, availableHeight))
-    let chrome = PopupLayoutMetrics.fixedChromeHeight(hasOtp: hasOtp)
-    let bodyCap = max(0, min(PopupLayoutMetrics.maxBodyHeight, cap - chrome))
-    let bodyHeight = min(bodyHeight(for: body), bodyCap)
-    return min(cap, chrome + bodyHeight)
+    let limits = limits(hasOtp: hasOtp, availableHeight: availableHeight)
+    let bodyHeight = min(bodyHeight(for: body), limits.bodyCap)
+    return min(limits.cap, limits.chrome + bodyHeight)
   }
 }

@@ -62,12 +62,7 @@ public final class ContinuousPopupExpiryScheduler: PopupExpiryScheduling {
   }
 
   deinit {
-    let all = tasks.withLock { state -> [Task<Void, Never>] in
-      let values = Array(state.values)
-      state.removeAll()
-      return values
-    }
-    for task in all {
+    for task in drainTasks() {
       task.cancel()
     }
   }
@@ -83,8 +78,8 @@ public final class ContinuousPopupExpiryScheduler: PopupExpiryScheduling {
     let clock = self.clock
     let task = Task { @MainActor [weak self] in
       let completed = await Self.wait(seconds: seconds, clock: clock)
-      guard completed, !Task.isCancelled else { return }
-      self?.removeTask(token)
+      guard let self, completed, !Task.isCancelled else { return }
+      self.removeTask(token)
       onExpire()
     }
     tasks.withLock { $0[token] = task }
@@ -97,13 +92,16 @@ public final class ContinuousPopupExpiryScheduler: PopupExpiryScheduling {
   }
 
   public func cancelAll() {
-    let all = tasks.withLock { state -> [Task<Void, Never>] in
+    for task in drainTasks() {
+      task.cancel()
+    }
+  }
+
+  private nonisolated func drainTasks() -> [Task<Void, Never>] {
+    tasks.withLock { state in
       let values = Array(state.values)
       state.removeAll()
       return values
-    }
-    for task in all {
-      task.cancel()
     }
   }
 

@@ -25,12 +25,24 @@ struct PopupBodyScrollTests {
   }
 
   @Test("Body text view accepts first mouse clicks and forwards taps")
-  func tapForwarding() {
+  func tapForwarding() throws {
     let textView = PopupBodyTextView()
     var taps = 0
     textView.onTap = { taps += 1 }
     #expect(textView.acceptsFirstMouse(for: nil))
-    textView.onTap?()
+    let event = try #require(
+      NSEvent.mouseEvent(
+        with: .leftMouseDown,
+        location: NSPoint(x: 4, y: 4),
+        modifierFlags: [],
+        timestamp: 0,
+        windowNumber: 0,
+        context: nil,
+        eventNumber: 0,
+        clickCount: 1,
+        pressure: 1
+      ))
+    textView.mouseDown(with: event)
     #expect(taps == 1)
   }
 }

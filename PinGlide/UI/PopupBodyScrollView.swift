@@ -14,7 +14,6 @@ struct PopupBodyScrollView: NSViewRepresentable {
   }
 
   func updateNSView(_ view: PopupBodyScrollContainer, context: Context) {
-    view.onTap = onTap
     view.textView.onTap = onTap
     view.configure(text: text, width: width, height: height)
   }
@@ -22,14 +21,12 @@ struct PopupBodyScrollView: NSViewRepresentable {
 
 final class PopupBodyScrollContainer: NSScrollView {
   let textView = PopupBodyTextView(frame: .zero)
-  var onTap: (@MainActor () -> Void)?
 
   private var lastText: String?
   private var lastWidth: CGFloat = -1
   private var lastHeight: CGFloat = -1
 
   init(onTap: @escaping @MainActor () -> Void) {
-    self.onTap = onTap
     super.init(frame: .zero)
     textView.onTap = onTap
     configureScrollView()
@@ -47,7 +44,8 @@ final class PopupBodyScrollContainer: NSScrollView {
     let widthChanged = width != lastWidth
     let heightChanged = height != lastHeight
     if textChanged {
-      textView.textStorage?.setAttributedString(makeAttributedString(text))
+      textView.textStorage?.setAttributedString(
+        PopupCardHeightCalculator.attributedBody(text))
       lastText = text
     }
     if widthChanged {
@@ -55,8 +53,14 @@ final class PopupBodyScrollContainer: NSScrollView {
         width: width, height: CGFloat.greatestFiniteMagnitude)
     }
     guard textChanged || widthChanged || heightChanged else { return }
-    let contentHeight = max(
-      height, PopupCardHeightCalculator.height(of: lastText ?? text, width: width))
+    let container = textView.textContainer
+    if let container {
+      textView.layoutManager?.ensureLayout(for: container)
+    }
+    let usedHeight =
+      container.flatMap { textView.layoutManager?.usedRect(for: $0).height } ?? 0
+    let measured = PopupCardHeightCalculator.height(of: lastText ?? text, width: width)
+    let contentHeight = max(height, max(ceil(usedHeight), measured))
     let previousOrigin = contentView.bounds.origin
     textView.frame = NSRect(x: 0, y: 0, width: width, height: contentHeight)
     let maxOffsetY = max(0, contentHeight - height)
@@ -90,20 +94,6 @@ final class PopupBodyScrollContainer: NSScrollView {
     textView.textContainer?.heightTracksTextView = false
     textView.textContainer?.containerSize = CGSize(
       width: 0, height: CGFloat.greatestFiniteMagnitude)
-  }
-
-  private func makeAttributedString(_ text: String) -> NSAttributedString {
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.lineHeightMultiple = PopupLayoutMetrics.bodyLineHeightMultiple
-    paragraph.lineBreakMode = .byWordWrapping
-    return NSAttributedString(
-      string: text,
-      attributes: [
-        .font: NSFont.systemFont(ofSize: PopupLayoutMetrics.bodyFontSize),
-        .foregroundColor: PinGlideColor.textPrimaryNSColor(),
-        .paragraphStyle: paragraph,
-      ]
-    )
   }
 }
 

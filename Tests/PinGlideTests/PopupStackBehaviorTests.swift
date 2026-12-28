@@ -43,6 +43,37 @@ struct PopupStackBehaviorTests {
     #expect(!harness.host.visibleOrders.contains(1))
   }
 
+  @Test("Global five-popup cap applies across multiple displays")
+  func globalCapAcrossDisplays() throws {
+    let harness = try PopupStackHarness(popupDisplay: 1)
+    defer { harness.cleanup() }
+    for order in UInt64(1)...3 {
+      harness.controller.handleOriginal(makeReceivedSms(order: order, otp: "123456"))
+    }
+    try harness.settingsStore.update { $0.popupDisplay = 2 }
+    for order in UInt64(4)...5 {
+      harness.controller.handleOriginal(makeReceivedSms(order: order, otp: "123456"))
+    }
+    harness.controller.handleOriginal(makeReceivedSms(order: 6, otp: "123456"))
+    #expect(harness.controller.entries.map(\.order) == [6, 5, 4, 3, 2])
+    #expect(harness.client.commands == [.popupClosed(order: 1, reason: .evicted)])
+    #expect(harness.host.frame(for: 2)?.minX == 1_048)
+    #expect(harness.host.frame(for: 3)?.minX == 1_048)
+    #expect(harness.host.frame(for: 4)?.minX == 2_488)
+    #expect(harness.host.frame(for: 6)?.minX == 2_488)
+  }
+
+  @Test("Undisplayable reporting does not duplicate an order that is already visible")
+  func undisplayableDeduplication() throws {
+    let harness = try PopupStackHarness()
+    defer { harness.cleanup() }
+    harness.controller.handleOriginal(makeReceivedSms(order: 1, otp: "482913"))
+    harness.controller.hideAllUndisplayable(order: 1)
+    #expect(harness.client.poppedUndisplayableOrders == [1])
+    #expect(harness.controller.entries.isEmpty)
+    #expect(harness.host.activeOrders.isEmpty)
+  }
+
   @Test("Work-area overflow on arrival evicts the oldest popup")
   func arrivalOverflowEvictsOldest() {
     let harness = try? PopupStackHarness(topology: smallDisplayTopology(workAreaHeight: 200))
@@ -94,9 +125,11 @@ struct PopupStackBehaviorTests {
     let state = try #require(harness.host.state(for: 1))
     let before = try #require(harness.host.frame(for: 1))
     #expect(state.isExtracting == false)
+    state.isHovered = true
 
     harness.controller.handlePopupUpdate(FakePopupUpdateHandle(source: source, state: .pending))
     #expect(state.isExtracting == true)
+    #expect(state.isHovered == true)
     #expect(harness.host.presentations.count == 1)
     #expect(harness.host.state(for: 1) === state)
 
@@ -105,6 +138,7 @@ struct PopupStackBehaviorTests {
     let after = try #require(harness.host.frame(for: 1))
     #expect(state.otp == "482913")
     #expect(state.isExtracting == false)
+    #expect(state.isHovered == true)
     #expect(harness.host.presentations.count == 1)
     #expect(after.maxY == before.maxY)
     #expect(after.height == before.height + 47)

@@ -89,7 +89,7 @@ final class PopupStackController {
       guard let oldest = entries.last else { break }
       removeEntries([oldest.order], reason: .evicted, animated: animated)
     }
-    let state = PopupCardState(received: sms, displayEpoch: epoch)
+    let state = PopupCardState(received: sms)
     state.onCopyCode = { [weak self] in self?.handleCopyCode(order: order) }
     state.onDismiss = { [weak self] in self?.handleUserDismiss(order: order) }
     let height = PopupCardHeightCalculator.height(
@@ -112,6 +112,7 @@ final class PopupStackController {
     scheduleExpiry(for: order)
     reflow(
       presenting: order,
+      topology: topology,
       animated: animated,
       duration: PopupLayoutMetrics.shiftDownDuration
     )
@@ -140,13 +141,9 @@ final class PopupStackController {
     guard let code, !code.isEmpty else { return }
     guard state.otp != code else { return }
     state.otp = code
-    entries[index].cardHeight = PopupCardHeightCalculator.height(
-      for: state.body,
-      hasOtp: true,
-      availableHeight: availableHeight(forDisplayID: entries[index].assignedDisplayID)
-    )
     reflow(
       presenting: nil,
+      topology: displayTopologyProvider(),
       animated: !reduceMotion.reduceMotion,
       duration: PopupLayoutMetrics.otpExpandDuration
     )
@@ -160,35 +157,15 @@ final class PopupStackController {
       clipboardWriter.copyIfPaired(
         code: otp, source: entry.source, expectedEpoch: entry.displayEpoch)
     else { return }
-    let animated = !reduceMotion.reduceMotion
-    removeEntries([order], reason: .dismissed, animated: animated)
-    reflow(
-      presenting: nil,
-      animated: animated,
-      duration: PopupLayoutMetrics.shiftUpDuration
-    )
+    dismissEntry(order: order, reason: .dismissed)
   }
 
   func handleUserDismiss(order: UInt64) {
-    guard entries.contains(where: { $0.order == order }) else { return }
-    let animated = !reduceMotion.reduceMotion
-    removeEntries([order], reason: .dismissed, animated: animated)
-    reflow(
-      presenting: nil,
-      animated: animated,
-      duration: PopupLayoutMetrics.shiftUpDuration
-    )
+    dismissEntry(order: order, reason: .dismissed)
   }
 
   func handleExpired(order: UInt64) {
-    guard entries.contains(where: { $0.order == order }) else { return }
-    let animated = !reduceMotion.reduceMotion
-    removeEntries([order], reason: .expired, animated: animated)
-    reflow(
-      presenting: nil,
-      animated: animated,
-      duration: PopupLayoutMetrics.shiftUpDuration
-    )
+    dismissEntry(order: order, reason: .expired)
   }
 
   func handleScreenParametersChanged() {
@@ -199,6 +176,7 @@ final class PopupStackController {
     }
     reflow(
       presenting: nil,
+      topology: topology,
       animated: !reduceMotion.reduceMotion,
       duration: PopupLayoutMetrics.shiftDownDuration
     )

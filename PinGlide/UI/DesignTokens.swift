@@ -63,6 +63,20 @@ public enum PinGlideColor {
   public static let popupCloseColor = adaptive(light: 0x465B55, dark: 0xCFE0DC)
   public static let popupOtpBackground = adaptive(
     light: 0x006B60, dark: 0x2DD4BF, lightAlpha: 0.075, darkAlpha: 0.12)
+  public static let popupGlassBorder = adaptive(
+    light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.61, darkAlpha: 0.24)
+  public static let popupVibrancyBorder = adaptive(
+    light: 0x103028, dark: 0xFFFFFF, lightAlpha: 0.16, darkAlpha: 0.16)
+  public static let popupSpecularTop = adaptive(
+    light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.72, darkAlpha: 0.22)
+  public static let popupSpecularBottom = adaptive(
+    light: 0x000000, dark: 0x000000, lightAlpha: 0.04, darkAlpha: 0.25)
+  public static let popupSheenStart = adaptive(
+    light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.36, darkAlpha: 0.13)
+  public static let popupSheenMid = adaptive(
+    light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.05, darkAlpha: 0.02)
+  public static let popupSheenEnd = adaptive(
+    light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.16, darkAlpha: 0.06)
 
   private static func adaptive(
     light: UInt32,
