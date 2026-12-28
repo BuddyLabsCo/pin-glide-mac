@@ -294,7 +294,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
 
   private func makeRootView(for tab: SettingsTab) -> AnyView {
     let reporter: @MainActor @Sendable (CGFloat) -> Void = { [weak self] height in
-      self?.setContentHeight(height)
+      self?.setContentHeight(height, animated: self?.isVisible ?? false)
     }
     return AnyView(
       contentBuilder(tab)

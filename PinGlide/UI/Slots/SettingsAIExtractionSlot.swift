@@ -147,7 +147,7 @@ private struct CustomModelFields: View {
         )
         .frame(maxWidth: .infinity, alignment: .leading)
         .pinGlideInput(
-          isInvalid: false,
+          isInvalid: model.isBaseUrlInvalid,
           isFocused: focusedField.wrappedValue == .baseUrl
         )
         .focused(focusedField, equals: .baseUrl)
@@ -164,7 +164,7 @@ private struct CustomModelFields: View {
         )
         .frame(maxWidth: .infinity, alignment: .leading)
         .pinGlideInput(
-          isInvalid: false,
+          isInvalid: model.isModelNameInvalid,
           isFocused: focusedField.wrappedValue == .modelName
         )
         .focused(focusedField, equals: .modelName)
@@ -215,15 +215,19 @@ private struct CustomModelFields: View {
     return ZStack(alignment: .trailing) {
       ZStack(alignment: .leading) {
         if model.isKeyRevealed {
-          TextField("", text: binding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .pinGlideInput(
-              isInvalid: false,
-              isFocused: focusedField.wrappedValue == .apiKey,
-              trailingPadding: 54
-            )
-            .focused(focusedField, equals: .apiKey)
-            .onSubmit { model.finishApiKeyEditing() }
+          TextField(
+            "",
+            text: binding,
+            prompt: Text(localization.localized("ai.api_key.placeholder"))
+          )
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .pinGlideInput(
+            isInvalid: model.isApiKeyInvalid,
+            isFocused: focusedField.wrappedValue == .apiKey,
+            trailingPadding: 54
+          )
+          .focused(focusedField, equals: .apiKey)
+          .onSubmit { focusedField.wrappedValue = nil }
         } else {
           SecureField(
             "",
@@ -240,7 +244,7 @@ private struct CustomModelFields: View {
             trailingPadding: 54
           )
           .focused(focusedField, equals: .apiKey)
-          .onSubmit { model.finishApiKeyEditing() }
+          .onSubmit { focusedField.wrappedValue = nil }
         }
         if model.showsMaskedKeyPlaceholder {
           Text("••••••••")
@@ -251,7 +255,6 @@ private struct CustomModelFields: View {
         }
       }
       RevealKeyButton(
-        isRevealed: model.isKeyRevealed,
         title: localization.localized(
           model.isKeyRevealed ? "ai.action.hide" : "ai.action.show"
         ),
@@ -275,7 +278,6 @@ private struct CustomModelFields: View {
 }
 
 private struct RevealKeyButton: View {
-  let isRevealed: Bool
   let title: String
   let action: () -> Void
   @State private var isHovered = false

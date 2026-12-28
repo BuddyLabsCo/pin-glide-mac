@@ -115,13 +115,10 @@ public final class AIExtractionSettingsModel {
 
   public func setApiKeyFocused(_ focused: Bool) {
     isApiKeyFocused = focused
-    if !focused && isReusingSavedKey && !isKeyRevealed && !apiKeyDraft.isEmpty {
+    if !focused && isReusingSavedKey {
+      isKeyRevealed = false
       apiKeyDraft = ""
     }
-  }
-
-  public func finishApiKeyEditing() {
-    setApiKeyFocused(false)
   }
 
   public func toggleKeyReveal() {
@@ -201,6 +198,7 @@ extension AIExtractionSettingsModel {
       if !sameOrigin && (client.customModelValidBaseUrl(savedAddress) || saved != nil) {
         apiKeyDraft = ""
         isKeyRevealed = false
+        keyReadErrorKey = nil
         isReusingSavedKey =
           saved.map { client.customModelCanReuseKey(model: $0, address: baseUrlDraft) } ?? false
       }
@@ -223,23 +221,18 @@ extension AIExtractionSettingsModel {
     let validBaseUrl = client.customModelValidBaseUrl(baseUrl)
     let validModel = !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     let validKey = reuse || !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    let invalid = [
-      !validBaseUrl && (saved != nil || touchedBaseUrl),
-      !validModel && (saved != nil || touchedModelName),
-      !validKey && (saved != nil || touchedApiKey),
-    ]
-    isBaseUrlInvalid = invalid[0]
-    isModelNameInvalid = invalid[1]
-    isApiKeyInvalid = invalid[2]
-    if invalid[0] {
+    isBaseUrlInvalid = !validBaseUrl && (saved != nil || touchedBaseUrl)
+    isModelNameInvalid = !validModel && (saved != nil || touchedModelName)
+    isApiKeyInvalid = !validKey && (saved != nil || touchedApiKey)
+    if isBaseUrlInvalid {
       setFeedback("ai.error.https_required", isError: true)
       return
     }
-    if invalid[1] {
+    if isModelNameInvalid {
       setFeedback("ai.error.model_required", isError: true)
       return
     }
-    if invalid[2] {
+    if isApiKeyInvalid {
       setFeedback("ai.error.key_required", isError: true)
       return
     }
@@ -261,11 +254,12 @@ extension AIExtractionSettingsModel {
       return
     }
     savedCustom = client.settings().custom
-    if !(field == .apiKey && isApiKeyFocused) {
+    let keepsKeyFieldState = field == .apiKey && isApiKeyFocused
+    if !keepsKeyFieldState {
       apiKeyDraft = ""
+      isKeyRevealed = false
     }
     isReusingSavedKey = true
-    isKeyRevealed = false
     keyReadErrorKey = nil
     setFeedback(nil, isError: false)
   }

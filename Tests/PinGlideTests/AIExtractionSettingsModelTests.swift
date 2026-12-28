@@ -101,7 +101,7 @@ struct AIExtractionSettingsModelTests {
     #expect(restored.showsMaskedKeyPlaceholder)
   }
 
-  @Test("Enable and disable failures revert the switch with inline save error")
+  @Test("Enable failure reverts the switch with inline save error")
   func enableFailure() {
     let client = makeClient()
     client.setExtractionEnabledError = .io(message: "disk")
@@ -112,6 +112,32 @@ struct AIExtractionSettingsModelTests {
     #expect(model.enabledErrorKey == "ai.error.save_failed")
     #expect(model.toggleControlRevision == 1)
     #expect(client.extractionChanges == [true])
+  }
+
+  @Test("Disable failure preserves enabled state, revealed key, and draft")
+  func disableFailurePreservesState() {
+    let client = makeClient(settings: customSettings(savedCustomFixture))
+    client.revealResult = "sk-live"
+    let model = AIExtractionSettingsModel(client: client)
+    model.toggleKeyReveal()
+    #expect(model.isKeyRevealed)
+    client.setExtractionEnabledError = .io(message: "disk")
+
+    model.setEnabled(false)
+    #expect(model.isEnabled)
+    #expect(model.enabledErrorKey == "ai.error.save_failed")
+    #expect(model.toggleControlRevision == 1)
+    #expect(model.isKeyRevealed)
+    #expect(client.extractionChanges == [false])
+
+    client.setExtractionEnabledError = nil
+    model.setEnabled(false)
+    #expect(!model.isEnabled)
+    #expect(model.enabledErrorKey == nil)
+    #expect(model.toggleControlRevision == 1)
+    #expect(!model.isKeyRevealed)
+    #expect(model.showsMaskedKeyPlaceholder)
+    #expect(client.extractionChanges == [false, false])
   }
 
   @Test("Turning AI off persists, re-masks revealed keys, and discards drafts")
@@ -296,7 +322,7 @@ struct AIExtractionKeySettingsTests {
     #expect(model.showsMaskedKeyPlaceholder)
   }
 
-  @Test("API key reveal failure is surfaced independently of validation errors")
+  @Test("Reveal failure survives same-origin validation edits and clears on origin change")
   func revealFailure() {
     let client = makeClient(settings: customSettings(savedCustomFixture))
     client.revealError = .io(message: "keychain")
@@ -313,7 +339,7 @@ struct AIExtractionKeySettingsTests {
     model.updateModelName("qwen-plus")
     model.updateBaseUrl("http://api.example.com/v1")
     #expect(model.feedbackKey == "ai.error.https_required")
-    #expect(model.keyReadErrorKey == "ai.error.key_read_failed")
+    #expect(model.keyReadErrorKey == nil)
   }
 
   @Test("Save failure keeps drafts and retrying succeeds")
@@ -352,6 +378,34 @@ struct AIExtractionKeySettingsTests {
     #expect(model.apiKeyDraft == "sk-newer")
 
     model.setApiKeyFocused(false)
+    #expect(model.apiKeyDraft.isEmpty)
+    #expect(model.showsMaskedKeyPlaceholder)
+  }
+
+  @Test("Editing a revealed API key while focused keeps it revealed until blur")
+  func revealedKeyEditingWhileFocused() {
+    let client = makeClient(settings: customSettings(savedCustomFixture))
+    client.revealResult = "sk-live"
+    let model = AIExtractionSettingsModel(client: client)
+    model.setApiKeyFocused(true)
+    model.toggleKeyReveal()
+    #expect(model.isKeyRevealed)
+    #expect(model.apiKeyDraft == "sk-live")
+
+    model.updateApiKey("sk-live-x")
+    #expect(model.isKeyRevealed)
+    #expect(model.apiKeyDraft == "sk-live-x")
+    #expect(model.isReusingSavedKey)
+    #expect(client.savedCustomModels.last?.newKey == "sk-live-x")
+
+    model.updateApiKey("sk-live-xy")
+    #expect(model.isKeyRevealed)
+    #expect(model.apiKeyDraft == "sk-live-xy")
+    #expect(client.savedCustomModels.count == 2)
+    #expect(client.savedCustomModels.last?.newKey == "sk-live-xy")
+
+    model.setApiKeyFocused(false)
+    #expect(!model.isKeyRevealed)
     #expect(model.apiKeyDraft.isEmpty)
     #expect(model.showsMaskedKeyPlaceholder)
   }
