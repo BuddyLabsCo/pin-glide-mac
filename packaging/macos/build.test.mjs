@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
+import { sha256Hex } from "../../scripts/quality/install-tools.mjs";
 import {
   DEFAULT_ROOT,
   SIGNING_SECRET_NAMES,
@@ -385,6 +386,7 @@ test("buildPackage runs Core sync check, injects service URL, builds unsigned DM
       `${result.sha256}  Pin-Glide-arm64-unsigned.dmg\n`,
     );
     const candidate = JSON.parse(readFileSync(join(outputDir, "release-candidate.json"), "utf8"));
+    const checksumText = readFileSync(join(outputDir, "SHA256SUMS.txt"), "utf8");
     assert.deepEqual(candidate, {
       schema_version: 1,
       version: "0.1.0",
@@ -398,8 +400,8 @@ test("buildPackage runs Core sync check, injects service URL, builds unsigned DM
       },
       checksums: {
         filename: "SHA256SUMS.txt",
-        sha256: JSON.parse(readFileSync(join(outputDir, "release-candidate.json"), "utf8")).checksums.sha256,
-        size: Buffer.byteLength(readFileSync(join(outputDir, "SHA256SUMS.txt"), "utf8")),
+        sha256: sha256Hex(checksumText),
+        size: Buffer.byteLength(checksumText),
       },
     });
 
@@ -669,6 +671,52 @@ test("notarization rejects missing, non-Accepted, and failed submissions with lo
         nodePath: "/node",
       }),
       /Notarization status was Invalid[\s\S]*Unable to fetch notarytool log/,
+    );
+
+    const lineOriented = signedBuildRunner({
+      notaryResponses: [
+        "id: 11111111-2222-3333-4444-555555555555\nstatus: Invalid\n",
+      ],
+      notaryLog: '{"issues":[{"message":"line-oriented log"}]}',
+    });
+    await assert.rejects(
+      buildPackage({
+        rootDir: root,
+        outputDir: join(root, "out-line-oriented"),
+        env: { ...secretEnv(), PINGLIDE_SERVICE_URL: "https://service.example.com" },
+        run: lineOriented.run,
+        nodePath: "/node",
+      }),
+      /Notarization status was Invalid[\s\S]*line-oriented log/,
+    );
+
+    const thrownSubmit = signedBuildRunner({
+      notaryResponses: [
+        new Error(
+          `notarytool submit failed\nid: 11111111-2222-3333-4444-555555555555\nstatus: Invalid\n${DECODED_P8_MARKER}`,
+        ),
+      ],
+      notaryLog: `{"issues":[{"message":${JSON.stringify(DECODED_P8_MARKER)}}]}`,
+    });
+    await assert.rejects(
+      buildPackage({
+        rootDir: root,
+        outputDir: join(root, "out-thrown"),
+        env: { ...secretEnv(), PINGLIDE_SERVICE_URL: "https://service.example.com" },
+        run: thrownSubmit.run,
+        nodePath: "/node",
+      }),
+      (error) => {
+        assert.match(error.message, /Notarization failed for/);
+        assert.match(error.message, /Notary log:/);
+        assert.doesNotMatch(error.message, /p8-decoded-secret-marker/);
+        assert.match(error.message, /\[REDACTED\]/);
+        return true;
+      },
+    );
+    assert.equal(
+      thrownSubmit.calls.some((call) => call.command === "xcrun" && call.args[1] === "staple"),
+      false,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

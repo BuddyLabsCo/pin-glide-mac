@@ -612,6 +612,42 @@ test("stray tags and existing drafts with a different commit fail hard", async (
       /Stray tag v0\.1\.0 exists/,
     );
 
+    const draftWithStrayTag = makeFakeClient({
+      releases: [
+        {
+          id: 301,
+          tag_name: "v0.1.0",
+          body: expectedBodyFor(candidate),
+          draft: true,
+          target_commitish: candidate.commitSha,
+          assets: [],
+        },
+      ],
+      tags: { "v0.1.0": candidate.commitSha },
+    });
+    await assert.rejects(
+      prepareProductionRelease({
+        repo: "BuddyLabsCo/pin-glide-mac",
+        version: "0.1.0",
+        commitSha: candidate.commitSha,
+        rootDir: changelogRoot,
+        runId: "1",
+        client: draftWithStrayTag.client,
+      }),
+      /Stray tag v0\.1\.0 exists/,
+    );
+    await assert.rejects(
+      publishImmutableRelease({
+        repo: "BuddyLabsCo/pin-glide-mac",
+        version: "0.1.0",
+        commitSha: candidate.commitSha,
+        changelog: CHANGELOG,
+        candidateDir: candidate.dir,
+        client: draftWithStrayTag.client,
+      }),
+      /Stray tag v0\.1\.0 exists/,
+    );
+
     const mismatchedDraft = makeFakeClient({
       releases: [
         {
@@ -651,12 +687,13 @@ test("determineProductionPlan skips published releases, recovers drafts/artifact
   );
   assert.equal(determineProductionPlan({ release: null, candidateArtifactExists: false }).plan, PLAN_BUILD);
   assert.equal(determineProductionPlan({ release: null, candidateArtifactExists: true }).plan, PLAN_RECOVER);
+  const uploaded = [
+    { name: DMG_FILENAMES.signed, state: "uploaded" },
+    { name: SHA256SUMS_NAME, state: "uploaded" },
+  ];
   assert.equal(
     determineProductionPlan({
-      release: {
-        draft: true,
-        assets: [{ name: DMG_FILENAMES.signed }, { name: SHA256SUMS_NAME }],
-      },
+      release: { draft: true, assets: uploaded },
       candidateArtifactExists: false,
     }).plan,
     PLAN_RECOVER,
@@ -668,10 +705,39 @@ test("determineProductionPlan skips published releases, recovers drafts/artifact
     }).plan,
     PLAN_RECOVER,
   );
+  assert.equal(
+    determineProductionPlan({
+      release: {
+        draft: true,
+        assets: [{ name: SHA256SUMS_NAME, state: "starter" }],
+      },
+      candidateArtifactExists: true,
+    }).plan,
+    PLAN_RECOVER,
+  );
   assert.throws(
     () =>
       determineProductionPlan({
-        release: { tag_name: "v0.1.0", draft: true, assets: [{ name: SHA256SUMS_NAME }] },
+        release: {
+          tag_name: "v0.1.0",
+          draft: true,
+          assets: [
+            { name: DMG_FILENAMES.signed, state: "starter" },
+            { name: SHA256SUMS_NAME, state: "uploaded" },
+          ],
+        },
+        candidateArtifactExists: false,
+      }),
+    /Incomplete draft release/,
+  );
+  assert.throws(
+    () =>
+      determineProductionPlan({
+        release: {
+          tag_name: "v0.1.0",
+          draft: true,
+          assets: [...uploaded, { name: "extra.txt", state: "uploaded" }],
+        },
         candidateArtifactExists: false,
       }),
     /Incomplete draft release/,

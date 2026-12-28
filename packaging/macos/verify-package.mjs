@@ -406,9 +406,17 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         const candidate = JSON.parse(
           readFileSync(join(args.candidateDir, "release-candidate.json"), "utf8"),
         );
+        const configVersion = parseVersionXcconfig(
+          readFileSync(join(args.rootDir, "Config", "Version.xcconfig"), "utf8"),
+        );
+        if (candidate.version !== configVersion) {
+          throw new Error(
+            `release-candidate.json version ${candidate.version} does not match Config/Version.xcconfig ${configVersion}.`,
+          );
+        }
         dmgPath ??= join(args.candidateDir, candidate.dmg.filename);
         mode ??= candidate.signing_mode;
-        expectedVersion = candidate.version;
+        expectedVersion = configVersion;
       }
       if (!dmgPath) throw new Error(`Missing required --dmg or --candidate-dir option\n${USAGE}`);
       const result = verifyDmg({

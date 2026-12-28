@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -10,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   inferModeFromFilename,
   parseCliArgs,
@@ -312,7 +314,7 @@ test("verifyMountedPackage rejects wrong metadata, missing/wrong symlink, and ad
   }
 });
 
-test("verifyDmg runs hdiutil verify, stapler validate, mount/detach cleanup, and mounted checks", () => {
+test("verifyDmg verifies unsigned images with hdiutil verify and mount/detach cleanup", () => {
   const root = mkdtempSync(join(tmpdir(), "pin-glide-verify-root-"));
   mkdirSync(join(root, "Config"), { recursive: true });
   writeFileSync(
@@ -432,4 +434,52 @@ test("parseCliArgs parses --dmg, --candidate-dir, --mode, --root, and --service-
   assert.equal(args.expectedServiceUrl, "https://service.example.com");
   assert.throws(() => parseCliArgs(["--bogus"]), /Unknown option/);
   assert.throws(() => parseCliArgs(["--dmg"]), /Missing value/);
+});
+
+test("verify-package CLI --candidate-dir validates candidate version against root Config/Version.xcconfig", () => {
+  const root = mkdtempSync(join(tmpdir(), "pin-glide-cli-root-"));
+  const candidateDir = mkdtempSync(join(tmpdir(), "pin-glide-cli-candidate-"));
+  const script = fileURLToPath(new URL("./verify-package.mjs", import.meta.url));
+  try {
+    mkdirSync(join(root, "Config"), { recursive: true });
+    writeFileSync(
+      join(root, "Config", "Version.xcconfig"),
+      "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = $(MARKETING_VERSION)\n",
+    );
+    const candidatePath = join(candidateDir, "release-candidate.json");
+    writeFileSync(
+      candidatePath,
+      JSON.stringify({
+        version: "0.2.0",
+        signing_mode: "unsigned",
+        dmg: { filename: "Pin-Glide-arm64-unsigned.dmg" },
+      }),
+    );
+    const mismatch = spawnSync(
+      process.execPath,
+      [script, "--candidate-dir", candidateDir, "--root", root],
+      { encoding: "utf8", env: { ...process.env, PINGLIDE_SERVICE_URL: "" } },
+    );
+    assert.equal(mismatch.status, 1);
+    assert.match(mismatch.stderr, /does not match Config\/Version\.xcconfig 0\.1\.0/);
+
+    writeFileSync(
+      candidatePath,
+      JSON.stringify({
+        version: "0.1.0",
+        signing_mode: "unsigned",
+        dmg: { filename: "Pin-Glide-arm64-unsigned.dmg" },
+      }),
+    );
+    const missingDmg = spawnSync(
+      process.execPath,
+      [script, "--candidate-dir", candidateDir, "--root", root],
+      { encoding: "utf8", env: { ...process.env, PINGLIDE_SERVICE_URL: "" } },
+    );
+    assert.equal(missingDmg.status, 1);
+    assert.match(missingDmg.stderr, /DMG was not found at .*Pin-Glide-arm64-unsigned\.dmg/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(candidateDir, { recursive: true, force: true });
+  }
 });

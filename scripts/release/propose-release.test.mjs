@@ -275,10 +275,14 @@ test("maintainReleaseProposal creates the initial v0.1.0 proposal with force-wit
     assert.equal(create[create.indexOf("--head") + 1], "auto-release");
     assert.equal(create[create.indexOf("--base") + 1], "main");
 
-    // After v0.1.0 is released, main remains 0.1.0 and the next proposal bumps to 0.1.1.
+    // After v0.1.0 is released, a non-.github change bumps the next proposal to 0.1.1.
     fixture.git(fixture.repo, "checkout", "-q", "main");
     fixture.git(fixture.repo, "tag", "v0.1.0");
     fixture.git(fixture.repo, "push", "-q", "origin", "v0.1.0");
+    writeFileSync(join(fixture.repo, "core.lock.json"), '{"version":"0.2.0"}\n');
+    fixture.git(fixture.repo, "add", "core.lock.json");
+    fixture.git(fixture.repo, "commit", "-qm", "bump core lock");
+    fixture.git(fixture.repo, "push", "-q", "origin", "main");
     ghCalls.length = 0;
     const second = maintainReleaseProposal({
       rootDir: fixture.repo,
@@ -425,6 +429,7 @@ test("maintainReleaseProposal preserves a higher remote auto-release version and
     assert.equal(result.pullRequest, "updated");
     const changelog = fixture.git(fixture.remote, "show", "refs/heads/auto-release:CHANGELOG.md");
     assert.match(changelog, /Maintainer edit on auto-release\./);
+    assert.match(changelog, /Bootstrap Core FFI sync and quality gates\./);
     assert.match(changelog, /## \[0\.1\.2\] - 2026-12-29/);
     const version = fixture.git(fixture.remote, "show", "refs/heads/auto-release:Config/Version.xcconfig");
     assert.match(version, /MARKETING_VERSION = 0\.1\.2/);
@@ -468,6 +473,225 @@ test("maintainReleaseProposal detects concurrent remote auto-release branch move
       encoding: "utf8",
     }).stdout.trim();
     assert.equal(branches, "");
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("maintainReleaseProposal proposes a patch release for core.lock.json bumps with empty Unreleased", () => {
+  const fixture = makeGitFixture();
+  const ghCalls = [];
+  const run = realGitWithGh((args) => {
+    ghCalls.push(args);
+    if (args[0] === "pr" && args[1] === "list") return "[]";
+    return "";
+  });
+  try {
+    const releasedChangelog = updateChangelog(CHANGELOG_FILE, "0.1.0", "2026-12-28");
+    writeFileSync(join(fixture.repo, "CHANGELOG.md"), releasedChangelog);
+    fixture.git(fixture.repo, "add", "CHANGELOG.md");
+    fixture.git(fixture.repo, "commit", "-qm", "prepare release 0.1.0");
+    fixture.git(fixture.repo, "tag", "v0.1.0");
+    fixture.git(fixture.repo, "push", "-q", "origin", "main", "v0.1.0");
+    writeFileSync(join(fixture.repo, "core.lock.json"), '{"version":"0.2.0"}\n');
+    fixture.git(fixture.repo, "add", "core.lock.json");
+    fixture.git(fixture.repo, "commit", "-qm", "bump core lock");
+    fixture.git(fixture.repo, "push", "-q", "origin", "main");
+
+    const result = maintainReleaseProposal({
+      rootDir: fixture.repo,
+      repo: "BuddyLabsCo/pin-glide-mac",
+      run,
+      date: "2026-12-29",
+    });
+    assert.equal(result.status, undefined);
+    assert.equal(result.version, "0.1.1");
+    assert.equal(result.pullRequest, "created");
+    const changelog = fixture.git(fixture.remote, "show", "refs/heads/auto-release:CHANGELOG.md");
+    assert.match(changelog, /## \[0\.1\.1\] - 2026-12-29/);
+    assert.match(changelog, /### Changed\n\n- Release v0\.1\.1\./);
+    const version = fixture.git(
+      fixture.remote,
+      "show",
+      "refs/heads/auto-release:Config/Version.xcconfig",
+    );
+    assert.match(version, /MARKETING_VERSION = 0\.1\.1/);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("maintainReleaseProposal is a no-op for .github-only changes after a release", () => {
+  const fixture = makeGitFixture();
+  const ghCalls = [];
+  const run = realGitWithGh((args) => {
+    ghCalls.push(args);
+    return "[]";
+  });
+  try {
+    const releasedChangelog = updateChangelog(CHANGELOG_FILE, "0.1.0", "2026-12-28");
+    writeFileSync(join(fixture.repo, "CHANGELOG.md"), releasedChangelog);
+    fixture.git(fixture.repo, "add", "CHANGELOG.md");
+    fixture.git(fixture.repo, "commit", "-qm", "prepare release 0.1.0");
+    fixture.git(fixture.repo, "tag", "v0.1.0");
+    fixture.git(fixture.repo, "push", "-q", "origin", "main", "v0.1.0");
+    mkdirSync(join(fixture.repo, ".github", "workflows"), { recursive: true });
+    writeFileSync(join(fixture.repo, ".github", "workflows", "helper.yml"), "name: Helper\n");
+    fixture.git(fixture.repo, "add", ".github/workflows/helper.yml");
+    fixture.git(fixture.repo, "commit", "-qm", "workflow tweak");
+    fixture.git(fixture.repo, "push", "-q", "origin", "main");
+    const beforeHead = fixture.git(fixture.repo, "rev-parse", "HEAD");
+
+    const result = maintainReleaseProposal({
+      rootDir: fixture.repo,
+      repo: "BuddyLabsCo/pin-glide-mac",
+      run,
+      date: "2026-12-29",
+    });
+    assert.equal(result.status, "noop");
+    assert.equal(result.pullRequest, "unchanged");
+    assert.equal(fixture.git(fixture.repo, "rev-parse", "HEAD"), beforeHead);
+    assert.equal(ghCalls.length, 0);
+    assert.equal(
+      spawnSync("git", ["ls-remote", "--heads", fixture.remote, "auto-release"], {
+        encoding: "utf8",
+      }).stdout.trim(),
+      "",
+    );
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("maintainReleaseProposal preserves newly merged main changelog entries while auto-release is open", () => {
+  const fixture = makeGitFixture();
+  let hasOpenPullRequest = false;
+  const ghCalls = [];
+  const run = realGitWithGh((args) => {
+    ghCalls.push(args);
+    if (args[0] === "pr" && args[1] === "list") {
+      return hasOpenPullRequest
+        ? JSON.stringify([{ number: 7, title: "chore: propose release v0.1.0" }])
+        : "[]";
+    }
+    if (args[0] === "pr" && args[1] === "create") hasOpenPullRequest = true;
+    return "";
+  });
+  try {
+    maintainReleaseProposal({
+      rootDir: fixture.repo,
+      repo: "BuddyLabsCo/pin-glide-mac",
+      run,
+      date: "2026-12-28",
+    });
+    const opened = fixture.git(
+      fixture.remote,
+      "show",
+      "refs/heads/auto-release:CHANGELOG.md",
+    );
+    assert.match(opened, /## \[0\.1\.0\] - 2026-12-28/);
+
+    fixture.git(fixture.repo, "checkout", "-q", "main");
+    const mainWithNewEntry = CHANGELOG_FILE.replace(
+      "### Added",
+      "### Fixed\n\n- New main fix.\n\n### Added",
+    );
+    writeFileSync(join(fixture.repo, "CHANGELOG.md"), mainWithNewEntry);
+    fixture.git(fixture.repo, "add", "CHANGELOG.md");
+    fixture.git(fixture.repo, "commit", "-qm", "add main changelog entry");
+    fixture.git(fixture.repo, "push", "-q", "origin", "main");
+
+    const result = maintainReleaseProposal({
+      rootDir: fixture.repo,
+      repo: "BuddyLabsCo/pin-glide-mac",
+      run,
+      date: "2026-12-29",
+    });
+    assert.equal(result.version, "0.1.0");
+    assert.equal(result.pullRequest, "updated");
+    const updated = fixture.git(
+      fixture.remote,
+      "show",
+      "refs/heads/auto-release:CHANGELOG.md",
+    );
+    assert.match(updated, /Bootstrap Core FFI sync and quality gates\./);
+    assert.match(updated, /New main fix\./);
+    assert.match(updated, /## \[0\.1\.0\] - /);
+    assert.equal(updated.match(/New main fix\./g).length, 1);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("maintainReleaseProposal is a no-op after an auto-release merge even when origin/auto-release still exists", () => {
+  const fixture = makeGitFixture();
+  const ghCalls = [];
+  const run = realGitWithGh((args) => {
+    ghCalls.push(args);
+    return "[]";
+  });
+  try {
+    const mergedChangelog = updateChangelog(CHANGELOG_FILE, "0.1.0", "2026-12-28");
+    writeFileSync(join(fixture.repo, "CHANGELOG.md"), mergedChangelog);
+    fixture.git(fixture.repo, "add", "CHANGELOG.md");
+    fixture.git(fixture.repo, "commit", "-qm", "merge release proposal");
+    fixture.git(fixture.repo, "push", "-q", "origin", "main");
+
+    fixture.git(fixture.repo, "checkout", "-q", "-b", "auto-release");
+    writeFileSync(
+      join(fixture.repo, "CHANGELOG.md"),
+      "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-27\n\n### Added\n\n- Stale remote entry.\n",
+    );
+    fixture.git(fixture.repo, "add", "CHANGELOG.md");
+    fixture.git(fixture.repo, "commit", "-qm", "stale remote proposal");
+    fixture.git(fixture.repo, "push", "-q", "origin", "auto-release");
+    fixture.git(fixture.repo, "checkout", "-q", "main");
+    fixture.git(fixture.repo, "branch", "-q", "-D", "auto-release");
+    const beforeHead = fixture.git(fixture.repo, "rev-parse", "HEAD");
+    const beforeRemote = spawnSync(
+      "git",
+      ["ls-remote", "--heads", fixture.remote, "auto-release"],
+      { encoding: "utf8" },
+    ).stdout.trim();
+
+    const result = maintainReleaseProposal({
+      rootDir: fixture.repo,
+      repo: "BuddyLabsCo/pin-glide-mac",
+      run,
+      date: "2026-12-29",
+    });
+    assert.equal(result.status, "noop");
+    assert.equal(result.pullRequest, "unchanged");
+    assert.equal(fixture.git(fixture.repo, "rev-parse", "HEAD"), beforeHead);
+    assert.equal(ghCalls.length, 0);
+    assert.equal(
+      spawnSync("git", ["ls-remote", "--heads", fixture.remote, "auto-release"], {
+        encoding: "utf8",
+      }).stdout.trim(),
+      beforeRemote,
+    );
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("propose-release CLI reports no-op without a null commit SHA", () => {
+  const fixture = makeGitFixture();
+  const script = fileURLToPath(new URL("./propose-release.mjs", import.meta.url));
+  try {
+    const mergedChangelog = updateChangelog(CHANGELOG_FILE, "0.1.0", "2026-12-28");
+    writeFileSync(join(fixture.repo, "CHANGELOG.md"), mergedChangelog);
+    fixture.git(fixture.repo, "add", "CHANGELOG.md");
+    fixture.git(fixture.repo, "commit", "-qm", "merge release proposal");
+    fixture.git(fixture.repo, "push", "-q", "origin", "main");
+    const result = spawnSync(
+      process.execPath,
+      [script, "--root", fixture.repo, "--repo", "BuddyLabsCo/pin-glide-mac"],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Release Proposal unchanged for v0\.1\.0\./);
+    assert.doesNotMatch(result.stdout, /at null/);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

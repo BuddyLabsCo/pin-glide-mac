@@ -107,11 +107,6 @@ export function parseVerifiedCandidateMarker(body) {
     raw: match[0],
     tag: match[1],
     commitSha: match[2],
-    digests: {
-      [DMG_FILENAMES.signed]: null,
-      [DMG_FILENAMES.unsigned]: null,
-      [SHA256SUMS_NAME]: match[4],
-    },
     dmgSha256: match[3],
     checksumsSha256: match[4],
   };
@@ -362,10 +357,15 @@ export function determineProductionPlan({ release, candidateArtifactExists: hasA
     return { plan: PLAN_SKIP, reason: "release is already published" };
   }
   if (release && release.draft === true) {
-    const names = new Set((release.assets ?? []).map((asset) => asset.name));
+    const assets = release.assets ?? [];
+    const uploadedNames = new Set(
+      assets.filter((asset) => asset.state === "uploaded").map((asset) => asset.name),
+    );
     const complete =
-      names.has(SHA256SUMS_NAME) &&
-      (names.has(DMG_FILENAMES.signed) || names.has(DMG_FILENAMES.unsigned));
+      assets.length === 2 &&
+      assets.every((asset) => asset.state === "uploaded") &&
+      uploadedNames.has(SHA256SUMS_NAME) &&
+      (uploadedNames.has(DMG_FILENAMES.signed) || uploadedNames.has(DMG_FILENAMES.unsigned));
     if (complete || hasArtifact) {
       return { plan: PLAN_RECOVER, reason: "draft release or verified candidate artifact exists" };
     }
@@ -591,9 +591,9 @@ export async function prepareProductionRelease({
       `Existing draft ${expectedTag} targets ${release.target_commitish}, expected ${commitSha}.`,
     );
   }
-  if (!release && (await tagRefExists({ repo, tag: expectedTag, client }))) {
+  if ((!release || release.draft === true) && (await tagRefExists({ repo, tag: expectedTag, client }))) {
     throw new Error(
-      `Stray tag ${expectedTag} exists without a matching Release; resolve it before releasing.`,
+      `Stray tag ${expectedTag} exists without a matching published Release; resolve it before releasing.`,
     );
   }
   const hasArtifact = await candidateArtifactExists({ repo, runId, client });
@@ -808,9 +808,9 @@ export async function publishImmutableRelease({
       client,
     });
   }
-  if (!existing && (await tagRefExists({ repo, tag: expectedTag, client }))) {
+  if ((!existing || existing.draft === true) && (await tagRefExists({ repo, tag: expectedTag, client }))) {
     throw new Error(
-      `Stray tag ${expectedTag} exists without a matching Release; resolve it before releasing.`,
+      `Stray tag ${expectedTag} exists without a matching published Release; resolve it before releasing.`,
     );
   }
   const candidateInfo = candidateDir

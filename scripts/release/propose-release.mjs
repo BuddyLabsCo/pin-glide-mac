@@ -112,6 +112,20 @@ export function updateChangelog(text, version, date) {
   return `${prefix}${unreleasedHeading}\n\n## [${version}] - ${date}\n\n${unreleasedBody}\n${suffix}`;
 }
 
+export function updateChangelogWithFallback(text, version, date, fallbackBody) {
+  const normalized = normalizeChangelog(text);
+  if (hasVersionSection(normalized, version)) return normalized;
+  if (extractUnreleasedBody(normalized)) return updateChangelog(normalized, version, date);
+  if (!String(fallbackBody ?? "").trim()) return normalized;
+  if (!/^## \[Unreleased\]$/m.test(normalized)) return normalized;
+  const injected = replaceSectionBody(
+    normalized,
+    (line) => line === "## [Unreleased]",
+    fallbackBody,
+  );
+  return updateChangelog(injected, version, date);
+}
+
 export function checkVersionConsistency({ versionFile, expectedVersion = null }) {
   const version = parseVersionXcconfig(versionFile);
   const currentProjectVersion = parseCurrentProjectVersion(versionFile);
@@ -124,6 +138,150 @@ export function checkVersionConsistency({ versionFile, expectedVersion = null })
     throw new Error(`MARKETING_VERSION ${version} does not match expected ${expectedVersion}.`);
   }
   return { version, currentProjectVersion };
+}
+
+function normalizeChangelog(text) {
+  return String(text ?? "").replace(/\r\n/g, "\n");
+}
+
+function findSection(lines, headingPredicate) {
+  const start = lines.findIndex((line) => headingPredicate(line.trim()));
+  if (start === -1) return null;
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (/^## \[/.test(lines[index].trim())) {
+      end = index;
+      break;
+    }
+  }
+  return { start, end, body: lines.slice(start + 1, end).join("\n").trim() };
+}
+
+export function extractUnreleasedBody(changelog) {
+  const lines = normalizeChangelog(changelog).split("\n");
+  const section = findSection(lines, (line) => line === "## [Unreleased]");
+  return section ? section.body : "";
+}
+
+export function hasVersionSection(changelog, version) {
+  const heading = new RegExp(`^## \\[v?${version.replace(/\./g, "\\.")}\\](?:\\s|$)`);
+  return normalizeChangelog(changelog)
+    .split("\n")
+    .some((line) => heading.test(line.trim()));
+}
+
+function parseBodyGroups(body) {
+  const groups = [];
+  for (const rawLine of normalizeChangelog(body).split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^###+\s/.test(line)) {
+      groups.push({ heading: line, lines: [] });
+    } else {
+      if (groups.length === 0) groups.push({ heading: "", lines: [] });
+      groups.at(-1).lines.push(line);
+    }
+  }
+  return groups;
+}
+
+export function mergeChangelogBodies(primaryBody, extraBody) {
+  const primary = parseBodyGroups(primaryBody);
+  const order = [...primary];
+  for (const group of parseBodyGroups(extraBody)) {
+    let target = order.find((entry) => entry.heading === group.heading);
+    if (!target) {
+      target = { heading: group.heading, lines: [] };
+      order.push(target);
+    }
+    for (const line of group.lines) {
+      if (!target.lines.includes(line)) target.lines.push(line);
+    }
+  }
+  return order
+    .map((group) => {
+      const lines = group.lines.join("\n");
+      if (group.heading && lines) return `${group.heading}\n${lines}`;
+      return group.heading || lines;
+    })
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+function replaceSectionBody(changelog, headingPredicate, newBody) {
+  const normalized = normalizeChangelog(changelog);
+  const trailingNewline = normalized.endsWith("\n");
+  const lines = normalized.split("\n");
+  const section = findSection(lines, headingPredicate);
+  if (!section) {
+    return `${normalized.trimEnd()}\n\n${newBody.trim()}\n`;
+  }
+  const rebuilt = [
+    ...lines.slice(0, section.start + 1),
+    "",
+    ...newBody.trim().split("\n"),
+    ...(section.end < lines.length ? ["", ...lines.slice(section.end)] : []),
+  ].join("\n");
+  return trailingNewline && !rebuilt.endsWith("\n") ? `${rebuilt}\n` : rebuilt;
+}
+
+export function mergeReleaseChangelog({
+  remoteChangelog,
+  mainChangelog,
+  version,
+  date,
+  fallbackBody = null,
+}) {
+  const remote = normalizeChangelog(remoteChangelog);
+  const mainUnreleased = extractUnreleasedBody(mainChangelog);
+  const versionHeading = (line) =>
+    new RegExp(`^## \\[v?${version.replace(/\./g, "\\.")}\\](?:\\s|$)`).test(line);
+  if (hasVersionSection(remote, version)) {
+    const lines = remote.split("\n");
+    const section = findSection(lines, versionHeading);
+    const mergedBody = mergeChangelogBodies(section.body, mainUnreleased);
+    return replaceSectionBody(remote, versionHeading, mergedBody || section.body);
+  }
+  const remoteUnreleased = extractUnreleasedBody(remote);
+  const mergedUnreleased = mergeChangelogBodies(remoteUnreleased, mainUnreleased);
+  const withMergedUnreleased = replaceSectionBody(
+    remote,
+    (line) => line === "## [Unreleased]",
+    mergedUnreleased,
+  );
+  return updateChangelogWithFallback(withMergedUnreleased, version, date, fallbackBody);
+}
+
+export function latestReleasedVersion(releasedVersions) {
+  const valid = releasedVersions.filter((version) => SEMVER_RE.test(version));
+  if (valid.length === 0) return null;
+  return [...valid].sort(compareSemver).at(-1);
+}
+
+export function hasReleasableChanges(paths) {
+  return paths.some((path) => {
+    const normalized = String(path ?? "").trim();
+    return normalized.length > 0 && !normalized.startsWith(".github/");
+  });
+}
+
+export function listChangedFilesSinceTag({ rootDir, tag, run = defaultRun, remote = "origin" }) {
+  const diff = () =>
+    run("git", ["diff", "--name-only", `${tag}..HEAD`], { cwd: rootDir, capture: true });
+  let output;
+  try {
+    output = diff();
+  } catch {
+    run("git", ["fetch", "--no-tags", remote, `refs/tags/${tag}:refs/tags/${tag}`], {
+      cwd: rootDir,
+      capture: true,
+    });
+    output = diff();
+  }
+  return output
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
 }
 
 export function parseReleasedVersions(lsRemoteOutput) {
@@ -253,6 +411,74 @@ export function listOpenAutoReleasePullRequests({ rootDir, repo, run = defaultRu
   return parsed.filter((pullRequest) => pullRequest.isCrossRepository !== true);
 }
 
+function noopProposalResult(version) {
+  return {
+    status: "noop",
+    version,
+    tag: `v${version}`,
+    title: null,
+    commitSha: null,
+    pullRequest: "unchanged",
+    pullRequestNumber: null,
+  };
+}
+
+function assessReleasableChanges({
+  rootDir,
+  run,
+  remote,
+  releasedVersions,
+  mainChangelog,
+  currentVersion,
+}) {
+  const latestTag = latestReleasedVersion(releasedVersions);
+  if (latestTag) {
+    const changedFiles = listChangedFilesSinceTag({
+      rootDir,
+      tag: `v${latestTag}`,
+      run,
+      remote,
+    });
+    return hasReleasableChanges(changedFiles);
+  }
+  return (
+    Boolean(extractUnreleasedBody(mainChangelog)) ||
+    compareSemver(currentVersion, INITIAL_VERSION) > 0
+  );
+}
+
+function buildProposalFiles({
+  mainVersionText,
+  mainChangelog,
+  targetVersion,
+  date,
+  releasableChanges,
+  remoteState,
+  releasedVersions,
+}) {
+  const fallbackBody = `### Changed\n\n- Release v${targetVersion}.`;
+  const nextVersionFile = updateVersionXcconfig(mainVersionText, targetVersion);
+  const useRemoteChangelog =
+    remoteState.changelog !== null &&
+    remoteState.version === targetVersion &&
+    !releasedVersions.includes(targetVersion);
+  const nextChangelog = useRemoteChangelog
+    ? mergeReleaseChangelog({
+        remoteChangelog: remoteState.changelog,
+        mainChangelog,
+        version: targetVersion,
+        date,
+        fallbackBody: releasableChanges ? fallbackBody : null,
+      })
+    : updateChangelogWithFallback(
+        mainChangelog,
+        targetVersion,
+        date,
+        releasableChanges ? fallbackBody : null,
+      );
+  return { nextVersionFile, nextChangelog };
+}
+
 export function maintainReleaseProposal({
   rootDir = DEFAULT_ROOT,
   repo,
@@ -276,26 +502,36 @@ export function maintainReleaseProposal({
   log(
     `Preparing Release Proposal v${targetVersion} from main ${currentVersion} (remote auto-release ${remoteState.version ?? "<none>"}).`,
   );
-
-  const useRemoteChangelog =
-    remoteState.changelog !== null &&
-    remoteState.version === targetVersion &&
-    !releasedVersions.includes(targetVersion);
-  const baseChangelog = useRemoteChangelog ? remoteState.changelog : mainChangelog;
-  const nextVersionFile = updateVersionXcconfig(mainVersionText, targetVersion);
-  const nextChangelog = updateChangelog(baseChangelog, targetVersion, date);
+  const noop = (reason) => {
+    log(`No Release Proposal changes for v${targetVersion}: ${reason}`);
+    return noopProposalResult(targetVersion);
+  };
+  if (targetVersion === currentVersion && hasVersionSection(mainChangelog, targetVersion)) {
+    return noop("main already contains the release changelog section and awaits tagging");
+  }
+  const releasableChanges = assessReleasableChanges({
+    rootDir,
+    run,
+    remote,
+    releasedVersions,
+    mainChangelog,
+    currentVersion,
+  });
+  if (!releasableChanges) {
+    return noop("no releasable changes outside .github/ since the latest release");
+  }
+  const { nextVersionFile, nextChangelog } = buildProposalFiles({
+    mainVersionText,
+    mainChangelog,
+    targetVersion,
+    date,
+    releasableChanges,
+    remoteState,
+    releasedVersions,
+  });
   checkVersionConsistency({ versionFile: nextVersionFile, expectedVersion: targetVersion });
-  if (nextChangelog === mainChangelog) {
-    log(`No changelog or version changes to propose for v${targetVersion}; leaving main unchanged.`);
-    return {
-      status: "noop",
-      version: currentVersion,
-      tag: `v${currentVersion}`,
-      title: null,
-      commitSha: null,
-      pullRequest: "unchanged",
-      pullRequestNumber: null,
-    };
+  if (nextVersionFile === mainVersionText && nextChangelog === mainChangelog) {
+    return noop("proposal files are already up to date");
   }
 
   run("git", ["checkout", "-B", AUTO_RELEASE_BRANCH], { cwd: rootDir, capture: true });
@@ -445,9 +681,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         date: args.date,
         log: (message) => console.log(message),
       });
-      console.log(
-        `Release Proposal v${result.version} ${result.pullRequest} at ${result.commitSha}`,
-      );
+      if (result.status === "noop") {
+        console.log(`Release Proposal unchanged for v${result.version}.`);
+      } else {
+        console.log(
+          `Release Proposal v${result.version} ${result.pullRequest} at ${result.commitSha}`,
+        );
+      }
     }
   } catch (error) {
     console.error(error.message);

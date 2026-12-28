@@ -3,7 +3,7 @@
 Pin Glide for macOS ships as a GitHub Immutable Release with two assets:
 
 - `Pin-Glide-arm64.dmg` — Developer ID signed, notarized, and stapled (`signed`).
-- `Pin-Glide-arm64-unsigned.dmg` — ad-hoc signed (`Signature=adhoc`), notarized only when explicitly signed (`unsigned`).
+- `Pin-Glide-arm64-unsigned.dmg` — ad-hoc signed (`Signature=adhoc`) and not notarized (`unsigned`).
 - `SHA256SUMS.txt` — two-space `<sha256>  <dmg-filename>` line verifiable with `shasum -a 256 -c SHA256SUMS.txt` or `sha256sum -c SHA256SUMS.txt`.
 
 Only one DMG is attached to a release. See [packaging/macos/README.md](../packaging/macos/README.md) for the builder, verifier, secret policy, and release automation.
