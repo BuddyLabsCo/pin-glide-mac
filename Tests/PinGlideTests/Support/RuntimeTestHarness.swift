@@ -35,6 +35,8 @@ final class RuntimeHarness {
   let secureEventInput = FakeSecureEventInputChecker()
   let clipboardPasteboard = RecordingClipboardPasteboard()
   let shortcutTimerScheduler = ManualRetryScheduler()
+  let popupWindowHost = FakePopupWindowHost()
+  let popupExpiryScheduler = ManualPopupExpiryScheduler()
 
   var sessionUnlocked: Bool? = true
   var launchMode: LaunchMode = .silentLogin
@@ -49,6 +51,10 @@ final class RuntimeHarness {
     work()
   }
   private(set) var runtime: AppRuntimeController?
+
+  var popupRuntime: PopupRuntime {
+    PopupRuntime(windowHost: popupWindowHost, expiryScheduler: popupExpiryScheduler)
+  }
 
   init(
     launchMode: LaunchMode = .silentLogin,
@@ -131,6 +137,7 @@ final class RuntimeHarness {
       secureEventInputChecker: secureEventInput,
       makeClipboardPasteboard: { [clipboardPasteboard] in clipboardPasteboard },
       shortcutTimerScheduler: shortcutTimerScheduler,
+      makePopupRuntime: { [popupRuntime = popupRuntime] in popupRuntime },
       appNotificationCenter: appNotificationCenter,
       onClosePopupsForLock: { [self] in onClosePopupsCount += 1 },
       onTeardownHotkeysAndPanels: { [self] in

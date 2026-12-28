@@ -20,6 +20,7 @@ final class AppRuntimeController {
   private(set) var sessionLockMonitor: SessionLockMonitor?
   private(set) var connectivityMonitor: ConnectivityMonitor?
   private(set) var coreRuntime: CoreRuntime?
+  private(set) var popupStackController: PopupStackController?
   private(set) var globalHotKeyController: GlobalHotKeyController?
   private var fallbackHotKeyController: GlobalHotKeyController?
   private var singleInstanceLock: SingleInstanceLock?
@@ -109,16 +110,9 @@ final class AppRuntimeController {
     }
 
     installChrome()
+    installPopupStackController(core: core)
 
-    let sessionMonitor = SessionLockMonitor(
-      distributedCenter: dependencies.distributedCenter,
-      workspaceCenter: dependencies.workspaceCenter,
-      sessionState: core.sessionState,
-      client: core.client,
-      sessionQuery: dependencies.sessionQuery,
-      retryScheduler: dependencies.retryScheduler,
-      onClosePopupsForLock: dependencies.onClosePopupsForLock
-    )
+    let sessionMonitor = makeSessionLockMonitor(core: core)
     sessionLockMonitor = sessionMonitor
     sessionMonitor.start()
 
@@ -200,6 +194,8 @@ final class AppRuntimeController {
     fallbackHotKeyController = nil
     storedCoordinator?.settingsWindowController.broadcastTransientCleanup()
     storedCoordinator?.settingsWindowController.broadcastDepartureCleanup()
+    popupStackController?.teardown()
+    popupStackController = nil
     dependencies.onTeardownHotkeysAndPanels()
     if let activityToken {
       dependencies.environment.endActivity(activityToken)
@@ -221,8 +217,10 @@ final class AppRuntimeController {
     switch event {
     case .refresh, .state:
       refreshChrome()
-    case .original, .popupUpdate:
-      break
+    case .original(let sms):
+      popupStackController?.handleOriginal(sms)
+    case .popupUpdate(let update):
+      popupStackController?.handlePopupUpdate(update)
     }
   }
 
@@ -303,6 +301,40 @@ extension AppRuntimeController {
     )
     fallbackHotKeyController = controller
     return controller
+  }
+
+  private func installPopupStackController(core: CoreRuntime) {
+    let popupRuntime = dependencies.makePopupRuntime()
+    popupStackController = PopupStackController(
+      client: core.client,
+      settingsStore: dependencies.settingsStore,
+      localization: dependencies.localization,
+      reduceMotion: dependencies.reduceMotion,
+      sessionState: core.sessionState,
+      clipboardWriter: OtpClipboardWriter(
+        sessionState: core.sessionState,
+        pasteboard: dependencies.makeClipboardPasteboard()
+      ),
+      displayTopologyProvider: dependencies.displayTopologyProvider,
+      windowHost: popupRuntime.windowHost,
+      expiryScheduler: popupRuntime.expiryScheduler,
+      notificationCenter: dependencies.appNotificationCenter
+    )
+  }
+
+  private func makeSessionLockMonitor(core: CoreRuntime) -> SessionLockMonitor {
+    SessionLockMonitor(
+      distributedCenter: dependencies.distributedCenter,
+      workspaceCenter: dependencies.workspaceCenter,
+      sessionState: core.sessionState,
+      client: core.client,
+      sessionQuery: dependencies.sessionQuery,
+      retryScheduler: dependencies.retryScheduler,
+      onClosePopupsForLock: { [weak self] in
+        self?.popupStackController?.closeAllForLock()
+        self?.dependencies.onClosePopupsForLock()
+      }
+    )
   }
 
   private func makeHotKeyController(

@@ -125,6 +125,11 @@ let localizationCatalogEntriesPart2: [LocalizedCopyEntry] = [
     zhHans: "配对",
   ),
   LocalizedCopyEntry(
+    key: "popup.dismiss",
+    en: "Dismiss",
+    zhHans: "关闭",
+  ),
+  LocalizedCopyEntry(
     key: "popup.copy_code",
     en: "Copy code",
     zhHans: "复制验证码",
