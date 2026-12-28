@@ -25,6 +25,7 @@ public struct ShortcutChord: Equatable, Hashable, Sendable {
   }
 
   /// Canonical `⌃⌥⇧⌘` symbol prefix in Apple order with no spaces or `+`.
+  @MainActor
   public var canonicalLabel: String {
     ShortcutFormatter.label(for: self)
   }
@@ -112,6 +113,7 @@ public enum ShortcutFormatter {
     return symbols
   }
 
+  @MainActor
   public static func keyGlyph(forKeyCode keyCode: UInt32) -> String {
     if let special = specialKeyGlyphs[keyCode] {
       return special
@@ -122,40 +124,48 @@ public enum ShortcutFormatter {
     return "Key\(keyCode)"
   }
 
+  @MainActor
   public static func label(for chord: ShortcutChord) -> String {
     modifierSymbols(chord.modifiers) + keyGlyph(forKeyCode: chord.keyCode)
   }
 
+  @MainActor
   private static func translateWithCurrentLayout(keyCode: UInt32) -> String? {
-    guard
-      let sourceReference = TISCopyCurrentASCIICapableKeyboardLayoutInputSource(),
-      let layoutPointer = TISGetInputSourceProperty(
-        sourceReference.takeRetainedValue(), kTISPropertyUnicodeKeyLayoutData)
-    else {
+    guard let virtualKeyCode = UInt16(exactly: keyCode) else { return nil }
+    guard let sourceReference = TISCopyCurrentASCIICapableKeyboardLayoutInputSource() else {
       return nil
     }
-    let layoutData = Unmanaged<CFData>.fromOpaque(layoutPointer).takeUnretainedValue() as Data
-    return layoutData.withUnsafeBytes { raw -> String? in
-      guard let layout = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress else {
+    let source = sourceReference.takeRetainedValue()
+    return withExtendedLifetime(source) { () -> String? in
+      guard
+        let layoutPointer = TISGetInputSourceProperty(
+          source, kTISPropertyUnicodeKeyLayoutData)
+      else {
         return nil
       }
-      var deadKeyState: UInt32 = 0
-      var characters = [UniChar](repeating: 0, count: 4)
-      var length = 0
-      let status = UCKeyTranslate(
-        layout,
-        UInt16(keyCode),
-        UInt16(kUCKeyActionDisplay),
-        0,
-        UInt32(LMGetKbdType()),
-        OptionBits(kUCKeyTranslateNoDeadKeysBit),
-        &deadKeyState,
-        characters.count,
-        &length,
-        &characters
-      )
-      guard status == noErr, length > 0 else { return nil }
-      return String(utf16CodeUnits: characters, count: length)
+      let layoutData = Unmanaged<CFData>.fromOpaque(layoutPointer).takeUnretainedValue() as Data
+      return layoutData.withUnsafeBytes { raw -> String? in
+        guard let layout = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress else {
+          return nil
+        }
+        var deadKeyState: UInt32 = 0
+        var characters = [UniChar](repeating: 0, count: 4)
+        var length = 0
+        let status = UCKeyTranslate(
+          layout,
+          virtualKeyCode,
+          UInt16(kUCKeyActionDisplay),
+          0,
+          UInt32(LMGetKbdType()),
+          OptionBits(kUCKeyTranslateNoDeadKeysBit),
+          &deadKeyState,
+          characters.count,
+          &length,
+          &characters
+        )
+        guard status == noErr, length > 0 else { return nil }
+        return String(utf16CodeUnits: characters, count: length)
+      }
     }
   }
 }

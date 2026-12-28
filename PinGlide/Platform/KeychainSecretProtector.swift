@@ -142,8 +142,7 @@ public final class KeychainSecretProtector: SecretProtector, Sendable {
 
   private func createKey() throws -> [UInt8] {
     let generated = SymmetricKey(size: .bits256)
-    let keyBytes = generated.withUnsafeBytes { Array($0) }
-    var keyData = Data(keyBytes)
+    var keyData = generated.withUnsafeBytes { Data($0) }
     defer {
       keyData.withUnsafeMutableBytes { raw in
         if let base = raw.baseAddress {
@@ -153,7 +152,7 @@ public final class KeychainSecretProtector: SecretProtector, Sendable {
     }
     switch keychain.create(service: service, account: account, value: keyData) {
     case .created:
-      return keyBytes
+      return keyData.withUnsafeBytes { Array($0) }
     case .duplicate:
       guard let existing = try loadExistingKey() else {
         throw CoreError.io(message: "Keychain KEK vanished after duplicate error")

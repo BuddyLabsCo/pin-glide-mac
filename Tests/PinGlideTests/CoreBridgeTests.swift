@@ -119,6 +119,7 @@ struct CoreBridgeTests {
   }
 
   @Test("ShortcutFormatter renders canonical Apple modifier order without separators")
+  @MainActor
   func shortcutFormatter() {
     let chord = ShortcutChord(
       keyCode: UInt32(kVK_ANSI_V),
@@ -135,6 +136,7 @@ struct CoreBridgeTests {
   }
 
   @Test("ShortcutFormatter maps F1-F20, navigation, and keypad virtual key codes")
+  @MainActor
   func shortcutFormatterSpecialKeys() {
     let functionKeys: [(UInt32, String)] = [
       (UInt32(kVK_F1), "F1"), (UInt32(kVK_F2), "F2"), (UInt32(kVK_F3), "F3"),
@@ -167,6 +169,8 @@ struct CoreBridgeTests {
     for (keyCode, glyph) in keypadKeys {
       #expect(ShortcutFormatter.keyGlyph(forKeyCode: keyCode) == glyph)
     }
+    #expect(ShortcutFormatter.keyGlyph(forKeyCode: UInt32(UInt16.max) + 1) == "Key65536")
+    #expect(ShortcutFormatter.keyGlyph(forKeyCode: UInt32.max) == "Key\(UInt32.max)")
   }
 
   @Test("Vibrancy fallback surface applies the requested continuous corner radius")

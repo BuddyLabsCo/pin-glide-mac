@@ -114,8 +114,13 @@ final class ManualWindowTransitionScheduler: WindowTransitionScheduling {
     let animate: Bool
   }
 
+  let transitionDuration: TimeInterval
   private(set) var frameCalls: [FrameCall] = []
   private(set) var pending: [(delay: TimeInterval, work: @MainActor () -> Void)] = []
+
+  init(transitionDuration: TimeInterval = 0.26) {
+    self.transitionDuration = transitionDuration
+  }
 
   var frameCallCount: Int {
     frameCalls.count

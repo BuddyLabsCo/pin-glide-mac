@@ -3,6 +3,7 @@ import SwiftUI
 
 @MainActor
 public protocol WindowTransitionScheduling: AnyObject {
+  var transitionDuration: TimeInterval { get }
   func setFrame(_ frame: NSRect, for window: NSWindow, display: Bool, animate: Bool)
   func scheduleCompletion(after delay: TimeInterval, _ work: @escaping @MainActor () -> Void)
 }
@@ -281,7 +282,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     let shouldAnimate = animated && !reduceMotion.reduceMotion
     scheduler.setFrame(targetFrame, for: window, display: true, animate: shouldAnimate)
     if shouldAnimate {
-      scheduler.scheduleCompletion(after: 0.26) { [weak self] in
+      scheduler.scheduleCompletion(after: scheduler.transitionDuration) { [weak self] in
         self?.settleTransition(generation: generation)
       }
     } else {

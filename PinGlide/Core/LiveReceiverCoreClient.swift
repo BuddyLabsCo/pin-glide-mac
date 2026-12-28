@@ -213,83 +213,105 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient {
 }
 
 private final class LiveCoreBridge: Sendable {
-  private let coreLock = OSAllocatedUnfairLock<ReceiverCoreFFI.Core?>(initialState: nil)
-  private let handlerLock = OSAllocatedUnfairLock<
-    (@MainActor @Sendable (ReceiverCoreEvent) -> Void)?
-  >(initialState: nil)
-  private let wakerLock = OSAllocatedUnfairLock<EventWaker?>(initialState: nil)
-  private let stoppedLock = OSAllocatedUnfairLock(initialState: false)
-  private let pendingDrainLock = OSAllocatedUnfairLock(initialState: false)
+  private struct State {
+    var core: ReceiverCoreFFI.Core?
+    var handler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)?
+    var waker: EventWaker?
+    var stopped = false
+    var pendingDrain = false
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
 
   var eventHandler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)? {
-    handlerLock.withLock { $0 }
+    state.withLock { $0.handler }
   }
 
   var isStopped: Bool {
-    stoppedLock.withLock { $0 }
+    state.withLock { $0.stopped }
   }
 
   func attach(waker: EventWaker) {
-    wakerLock.withLock { $0 = waker }
+    state.withLock { state in
+      guard !state.stopped else { return }
+      state.waker = waker
+    }
     wakeIfPending()
   }
 
   func setCore(_ core: ReceiverCoreFFI.Core) {
-    coreLock.withLock { $0 = core }
+    state.withLock { state in
+      guard !state.stopped else { return }
+      state.core = core
+    }
     wakeIfPending()
   }
 
   func setEventHandler(_ handler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)?) {
-    guard !isStopped else { return }
-    handlerLock.withLock { $0 = handler }
-    if handler != nil {
-      pendingDrainLock.withLock { $0 = true }
-      wakeIfPending()
+    let waker = state.withLock { state -> EventWaker? in
+      guard !state.stopped else { return nil }
+      state.handler = handler
+      guard handler != nil else { return nil }
+      state.pendingDrain = true
+      guard state.core != nil, let waker = state.waker else { return nil }
+      state.pendingDrain = false
+      return waker
     }
+    waker?.wake()
   }
 
   func invalidate() {
-    wakerLock.withLock { $0 = nil }
+    state.withLock { state in
+      state.stopped = true
+      state.core = nil
+      state.handler = nil
+      state.waker = nil
+      state.pendingDrain = false
+    }
   }
 
   @MainActor
   func drain() {
-    guard !isStopped else { return }
-    guard let handler = eventHandler, let core = coreLock.withLock({ $0 }) else {
-      pendingDrainLock.withLock { $0 = true }
-      return
+    let core: ReceiverCoreFFI.Core? = state.withLock { state -> ReceiverCoreFFI.Core? in
+      guard !state.stopped else { return nil }
+      guard state.handler != nil, let core = state.core else {
+        state.pendingDrain = true
+        return nil
+      }
+      state.pendingDrain = false
+      return core
     }
-    pendingDrainLock.withLock { $0 = false }
-    while !isStopped, let event = core.nextEvent() {
+    guard let core else { return }
+    while true {
+      let handler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)? = state.withLock { state in
+        guard !state.stopped, state.core != nil else { return nil }
+        return state.handler
+      }
+      guard let handler else { return }
+      guard let event = core.nextEvent() else { return }
       handler(ReceiverCoreEvent(ffiEvent: event))
     }
   }
 
   func markStopped() -> ReceiverCoreFFI.Core? {
-    let shouldStop = stoppedLock.withLock { stopped -> Bool in
-      guard !stopped else { return false }
-      stopped = true
-      return true
-    }
-    guard shouldStop else { return nil }
-    handlerLock.withLock { $0 = nil }
-    wakerLock.withLock { $0 = nil }
-    pendingDrainLock.withLock { $0 = false }
-    return coreLock.withLock { core -> ReceiverCoreFFI.Core? in
-      let current = core
-      core = nil
-      return current
+    state.withLock { state -> ReceiverCoreFFI.Core? in
+      guard !state.stopped else { return nil }
+      state.stopped = true
+      state.handler = nil
+      state.waker = nil
+      state.pendingDrain = false
+      let core = state.core
+      state.core = nil
+      return core
     }
   }
 
   private func wakeIfPending() {
-    guard let waker = wakerLock.withLock({ $0 }) else { return }
-    let shouldWake = pendingDrainLock.withLock { pending -> Bool in
-      guard pending else { return false }
-      pending = false
-      return true
+    let waker = state.withLock { state -> EventWaker? in
+      guard !state.stopped, state.pendingDrain, let waker = state.waker else { return nil }
+      state.pendingDrain = false
+      return waker
     }
-    guard shouldWake else { return }
-    waker.wake()
+    waker?.wake()
   }
 }

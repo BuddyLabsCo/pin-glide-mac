@@ -240,18 +240,20 @@ struct KeychainSecretProtectorTests {
     #expect(Set(recovered) == Set(plaintexts))
 
     let stress = try protector.protect(plaintext: Data("stress".utf8))
-    await withTaskGroup(of: Void.self) { group in
+    let expected = Data("stress".utf8)
+    try await withThrowingTaskGroup(of: Void.self) { group in
       for _ in 0..<8 {
         group.addTask {
-          _ = try? protector.unprotect(ciphertext: stress)
+          let plaintext = try protector.unprotect(ciphertext: stress)
+          #expect(plaintext == expected)
         }
       }
       group.addTask {
         protector.teardown()
       }
-      await group.waitForAll()
+      try await group.waitForAll()
     }
-    #expect(try protector.unprotect(ciphertext: stress) == Data("stress".utf8))
+    #expect(try protector.unprotect(ciphertext: stress) == expected)
   }
 
   private func expectInvalidData(_ body: () throws -> Void) {

@@ -109,6 +109,18 @@ struct SettingsWindowControllerTests {
     #expect(window.animationResizeTime(NSRect(x: 0, y: 0, width: 484, height: 320)) == 0.26)
   }
 
+  @Test("height transition uses the scheduler's configured duration")
+  func customTransitionDuration() {
+    let scheduler = ManualWindowTransitionScheduler(transitionDuration: 0.4)
+    let reduceMotion = ControllableReduceMotion(false)
+    let controller = makeSettingsController(
+      scheduler: scheduler, reduceMotion: reduceMotion.makeObserver())
+    controller.setContentHeight(500, animated: true)
+    #expect(scheduler.pending.count == 1)
+    #expect(abs((scheduler.pending.first?.delay ?? 0) - 0.4) < 0.001)
+    scheduler.completePending()
+  }
+
   @Test("tab switches build each tab content exactly once")
   func contentBuiltOncePerTab() {
     let scheduler = ManualWindowTransitionScheduler()
