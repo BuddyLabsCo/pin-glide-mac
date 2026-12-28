@@ -1,0 +1,103 @@
+name: PinGlide
+
+options:
+  bundleIdPrefix: com.buddylabs
+  deploymentTarget:
+    macOS: "14.0"
+  developmentLanguage: en
+  xcodeVersion: "26.0"
+  settingPresets: none
+  createIntermediateGroups: true
+  groupSortPosition: top
+  minimumXcodeGenVersion: "2.49.1"
+
+configs:
+  Debug: debug
+  Release: release
+
+configFiles:
+  Debug: Config/Debug.xcconfig
+  Release: Config/Release.xcconfig
+
+packages:
+  ReceiverCoreFFI:
+    path: .core
+
+targets:
+  PinGlide:
+    type: application
+    platform: macOS
+    sources:
+      - path: PinGlide
+        excludes:
+          - Resources/Info.plist
+    dependencies:
+      - package: ReceiverCoreFFI
+        product: ReceiverCoreFFI
+    configFiles:
+      Debug: Config/Debug.xcconfig
+      Release: Config/Release.xcconfig
+    settings:
+      base:
+        INFOPLIST_FILE: PinGlide/Resources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+    preBuildScripts:
+      - name: Validate PinGlideServiceURL
+        basedOnDependencyAnalysis: false
+        script: |
+          /bin/sh "${SRCROOT}/scripts/quality/validate-service-url.sh"
+
+  PinGlideTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/PinGlideTests
+    dependencies:
+      - target: PinGlide
+    configFiles:
+      Debug: Config/Debug.xcconfig
+      Release: Config/Release.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: $(TARGET_NAME)
+        PRODUCT_MODULE_NAME: $(TARGET_NAME)
+        EXECUTABLE_NAME: $(TARGET_NAME)
+        PRODUCT_BUNDLE_IDENTIFIER: com.buddylabs.pinglide.dev.PinGlideTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Pin Glide.app/Contents/MacOS/PinGlide
+        BUNDLE_LOADER: $(TEST_HOST)
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks"
+
+  PinGlideFFISmokeTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/PinGlideFFISmokeTests
+    dependencies:
+      - target: PinGlide
+    configFiles:
+      Debug: Config/Debug.xcconfig
+      Release: Config/Release.xcconfig
+    settings:
+      base:
+        PRODUCT_NAME: $(TARGET_NAME)
+        PRODUCT_MODULE_NAME: $(TARGET_NAME)
+        EXECUTABLE_NAME: $(TARGET_NAME)
+        PRODUCT_BUNDLE_IDENTIFIER: com.buddylabs.pinglide.dev.PinGlideFFISmokeTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Pin Glide.app/Contents/MacOS/PinGlide
+        BUNDLE_LOADER: $(TEST_HOST)
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks @loader_path/../Frameworks"
+
+schemes:
+  PinGlide:
+    build:
+      targets:
+        PinGlide: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - name: PinGlideTests
+        - name: PinGlideFFISmokeTests
