@@ -1,0 +1,5 @@
+/.core
+*.xcodeproj/
+Config/Local.xcconfig
+target/
+.DS_Store

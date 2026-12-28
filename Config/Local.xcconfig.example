@@ -1,0 +1,8 @@
+// Copy to Config/Local.xcconfig (gitignored)
+// Debug-only local signing identity (stable Login Keychain & SMAppService across rebuilds):
+CODE_SIGN_STYLE[config=Debug] = Manual
+CODE_SIGN_IDENTITY[config=Debug] = Pin Glide Local Dev
+DEVELOPMENT_TEAM[config=Debug] =
+
+// Optional build-time HTTPS Service origin (escape '//' with '$()' in xcconfig):
+// PINGLIDE_SERVICE_URL = https:/$()/service.example.com

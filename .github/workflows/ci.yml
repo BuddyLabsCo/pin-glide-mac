@@ -1,0 +1,179 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  fast_checks:
+    name: Fast Checks
+    runs-on: ubuntu-24.04
+    outputs:
+      macos: ${{ steps.changes.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+
+      - name: Classify changed paths
+        id: changes
+        env:
+          CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CHANGE_HEAD: ${{ github.sha }}
+        run: node scripts/quality/changes.mjs --base "$CHANGE_BASE" --head "$CHANGE_HEAD" --github-output "$GITHUB_OUTPUT"
+
+      - name: Test quality scripts
+        run: node --test scripts/quality/*.test.mjs
+
+      - name: Test Core sync scripts
+        run: node --test scripts/core/*.test.mjs
+
+      - name: Check Swift line limits, imports, and SwiftPM boundaries statically
+        run: node scripts/quality/check.mjs static
+
+  macos:
+    name: macOS
+    needs: [fast_checks]
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+        (needs.fast_checks.outputs.macos == 'true' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+            github.head_ref == 'auto-release' &&
+            github.base_ref == 'main')))
+    runs-on: macos-26
+    env:
+      PINGLIDE_CORE_CACHE: /Users/runner/Library/Caches/pin-glide-dev-cache/receiver-core
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+
+      - name: Select Xcode 26.x
+        run: node scripts/quality/select-xcode.mjs --strict
+
+      - name: Cache pinned tool archives and verified Core archives
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/quality-tools
+            /Users/runner/Library/Caches/pin-glide-dev-cache/receiver-core
+          key: macos-26-${{ hashFiles('scripts/quality/tools.lock.json', 'core.lock.json') }}
+
+      - name: Install pinned quality tools
+        run: node scripts/quality/install-tools.mjs
+
+      - name: Hydrate Receiver Core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/core/sync.mjs
+
+      - name: Run source quality gate
+        run: node scripts/quality/check.mjs source
+
+      - name: Run boundary quality gate
+        run: node scripts/quality/check.mjs boundaries
+
+      - name: Run project quality gate
+        run: node scripts/quality/check.mjs project
+
+      - name: Run test quality gate
+        # check.mjs test passes CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO to xcodebuild.
+        run: node scripts/quality/check.mjs test --result-bundle target/test.xcresult
+
+      - name: Upload xcresult on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-xcresult
+          path: target/test.xcresult
+          if-no-files-found: ignore
+
+  macos_15:
+    name: macOS 15
+    needs: [fast_checks]
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.head_ref == 'auto-release' &&
+        github.base_ref == 'main')
+    runs-on: macos-15
+    env:
+      PINGLIDE_CORE_CACHE: /Users/runner/Library/Caches/pin-glide-dev-cache/receiver-core
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+
+      - name: Select Xcode 26.x
+        run: node scripts/quality/select-xcode.mjs --strict
+
+      - name: Cache pinned tool archives and verified Core archives
+        uses: actions/cache@v4
+        with:
+          path: |
+            target/quality-tools
+            /Users/runner/Library/Caches/pin-glide-dev-cache/receiver-core
+          key: macos-15-${{ hashFiles('scripts/quality/tools.lock.json', 'core.lock.json') }}
+
+      - name: Install pinned quality tools
+        run: node scripts/quality/install-tools.mjs
+
+      - name: Hydrate Receiver Core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/core/sync.mjs
+
+      - name: Run test quality gate
+        # check.mjs test passes CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO to xcodebuild.
+        run: node scripts/quality/check.mjs test --result-bundle target/test.xcresult
+
+      - name: Upload xcresult on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-15-xcresult
+          path: target/test.xcresult
+          if-no-files-found: ignore
+
+  ci-gate:
+    name: CI
+    if: always()
+    needs: [fast_checks, macos, macos_15]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+
+      - name: Evaluate CI gate
+        env:
+          CI_EVENT_NAME: ${{ github.event_name }}
+          CI_REPOSITORY: ${{ github.repository }}
+          CI_REF: ${{ github.ref }}
+          CI_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          CI_HEAD_REF: ${{ github.head_ref }}
+          CI_BASE_REF: ${{ github.base_ref }}
+          CI_JOBS_JSON: ${{ toJSON(needs) }}
+        run: node scripts/quality/ci-gate.mjs
