@@ -28,6 +28,7 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     var startPairingStarts: [PairingStart] = []
     var refreshPrevious: [FakePairingOperationHandle] = []
     var refreshReturnsNil = false
+    var refreshError: CoreError?
     var pairingOperationReturnsNil = false
     var submitError: CoreError?
     var startReceiverError: CoreError?
@@ -41,7 +42,7 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     var isConfigured: @Sendable (CustomModel) -> Bool = { _ in true }
   }
 
-  private let lock = OSAllocatedUnfairLock(initialState: State())
+  let lock = OSAllocatedUnfairLock(initialState: State())
   let registration = FakeReceiverRegistrationHandle()
 
   var eventHandler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)? {
@@ -112,6 +113,11 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
   var refreshReturnsNil: Bool {
     get { lock.withLock { $0.refreshReturnsNil } }
     set { lock.withLock { $0.refreshReturnsNil = newValue } }
+  }
+
+  var refreshError: CoreError? {
+    get { lock.withLock { $0.refreshError } }
+    set { lock.withLock { $0.refreshError = newValue } }
   }
 
   var pairingOperationReturnsNil: Bool {
@@ -197,7 +203,15 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     let result = lock.withLock { state -> Result<FakePairingOperationHandle, CoreError> in
       state.startPairingStarts.append(start)
       if let error = state.startPairingError { return .failure(error) }
-      let created = FakePairingOperationHandle()
+      let created: FakePairingOperationHandle
+      switch start {
+      case .addSender:
+        created = FakePairingOperationHandle(addingSender: true, enrollmentActive: false)
+      case .recoverReceiver:
+        created = FakePairingOperationHandle(recoveringReceiver: true, enrollmentActive: false)
+      default:
+        created = FakePairingOperationHandle()
+      }
       state.pairingOperation = created
       return .success(created)
     }
@@ -213,10 +227,15 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     guard let fake = previous as? FakePairingOperationHandle else {
       throw CoreError.invalidInput(message: "unexpected handle type")
     }
-    return lock.withLock { state -> (any PairingOperationHandle)? in
+    let result = lock.withLock { state -> Result<(any PairingOperationHandle)?, CoreError> in
       state.refreshPrevious.append(fake)
-      if state.refreshReturnsNil { return nil }
-      return state.pairingOperation ?? fake
+      if let error = state.refreshError { return .failure(error) }
+      if state.refreshReturnsNil { return .success(nil) }
+      return .success(state.pairingOperation ?? fake)
+    }
+    switch result {
+    case .success(let operation): return operation
+    case .failure(let error): throw error
     }
   }
 
@@ -235,65 +254,6 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
 
   func popupUndisplayable(order: UInt64) throws {
     lock.withLock { $0.poppedUndisplayable.append(order) }
-  }
-
-  func settings() -> CoreSettingsSnapshot {
-    settingsValue
-  }
-
-  func setExtractionEnabled(enabled: Bool) throws {
-    lock.withLock { state in
-      state.extractionChanges.append(enabled)
-      state.settings = CoreSettingsSnapshot(
-        enabled: enabled, source: state.settings.source, custom: state.settings.custom)
-    }
-  }
-
-  func setModelSource(source: ModelSource) throws {
-    lock.withLock { state in
-      state.modelSources.append(source)
-      state.settings = CoreSettingsSnapshot(
-        enabled: state.settings.enabled, source: source, custom: state.settings.custom)
-    }
-  }
-
-  func saveCustomModel(
-    baseUrl: String, modelName: String, effort: String, newKey: String?
-  ) throws {
-    let error = lock.withLock { state -> CoreError? in
-      state.savedCustomModels.append(
-        SavedCustomModel(baseUrl: baseUrl, modelName: modelName, effort: effort, newKey: newKey))
-      return state.saveCustomModelError
-    }
-    if let error { throw error }
-  }
-
-  func revealCustomKey(baseUrl: String) throws -> String {
-    let result = lock.withLock { state -> Result<String, CoreError> in
-      state.revealedKeys.append(baseUrl)
-      if let error = state.revealError { return .failure(error) }
-      return .success(state.revealResult)
-    }
-    switch result {
-    case .success(let value): return value
-    case .failure(let error): throw error
-    }
-  }
-
-  func customModelValidBaseUrl(_ value: String) -> Bool {
-    lock.withLock { $0.validBaseUrl }(value)
-  }
-
-  func customModelSameOrigin(left: String, right: String) -> Bool {
-    lock.withLock { $0.sameOrigin }(left, right)
-  }
-
-  func customModelCanReuseKey(model: CustomModel, address: String) -> Bool {
-    lock.withLock { $0.canReuseKey }(model, address)
-  }
-
-  func customModelIsConfigured(model: CustomModel) -> Bool {
-    lock.withLock { $0.isConfigured }(model)
   }
 
   func stop() {

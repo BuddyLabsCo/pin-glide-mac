@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct PinGlideButton: View {
@@ -89,7 +90,7 @@ extension View {
     return
       self
       .textFieldStyle(.plain)
-      .font(.system(size: 13))
+      .font(PinGlideTypography.body)
       .foregroundStyle(PinGlideColor.textPrimary)
       .padding(.horizontal, 10)
       .frame(height: 30)
@@ -107,5 +108,52 @@ extension View {
           .padding(-3)
       )
       .focusEffectDisabled()
+  }
+}
+
+/// Moves the caret to the end of the field editor in this view's own window.
+struct WindowCaretToEndBridge: NSViewRepresentable {
+  let request: Int
+
+  func makeNSView(context: Context) -> WindowCaretToEndView {
+    WindowCaretToEndView()
+  }
+
+  func updateNSView(_ nsView: WindowCaretToEndView, context: Context) {
+    nsView.requestCaretToEnd(request)
+  }
+
+  static func dismantleNSView(_ nsView: WindowCaretToEndView, coordinator: ()) {
+    nsView.cancel()
+  }
+}
+
+final class WindowCaretToEndView: NSView {
+  private var handledRequest = 0
+  private var task: Task<Void, Never>?
+
+  func requestCaretToEnd(_ request: Int) {
+    guard request != handledRequest else { return }
+    handledRequest = request
+    task?.cancel()
+    task = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(1))
+      guard !Task.isCancelled, let self,
+        let window = self.window, window.isKeyWindow,
+        let editor = window.firstResponder as? NSTextView
+      else { return }
+      let length = (editor.string as NSString).length
+      editor.setSelectedRange(NSRange(location: length, length: 0))
+    }
+  }
+
+  func cancel() {
+    task?.cancel()
+    task = nil
+  }
+
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window == nil { cancel() }
   }
 }

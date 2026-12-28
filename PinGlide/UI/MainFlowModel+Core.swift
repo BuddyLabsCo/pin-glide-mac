@@ -1,5 +1,3 @@
-import Foundation
-
 @MainActor
 extension MainFlowModel {
   // MARK: - Core synchronization
@@ -18,24 +16,42 @@ extension MainFlowModel {
     registration = client.receiverRegistration().snapshot()
   }
 
+  func prepareStartup(_ reception: ReceptionStart?) {
+    guard let reception else { return }
+    if let operation = reception.operation {
+      startupOperation = operation
+      return
+    }
+    guard mode == nil, operation == nil, client.pairingOperation() == nil else { return }
+    if case .pendingEnrollment(let recovering) = reception.startup {
+      startPairing(
+        mode: recovering ? .recoverReceiver : .enrollment,
+        start: .resumePending
+      )
+    }
+  }
+
   func startPairing(mode: PairingSlotMode, start: PairingStart) {
     self.mode = mode
+    startupOperation = nil
+    pendingStart = start
+    completedPairingId = nil
     nameDraft = ""
     nameError = nil
-    completedPairingId = nil
+    operation = nil
     progress = .preparing
     qr = nil
-    countdown = nil
-    lastCoreSeconds = nil
-    lastQRMatrix = nil
-    requestRoute(mode.route)
+    clearCountdown()
     do {
-      let operation = try client.startPairing(start: start)
-      self.operation = operation
-      apply(operation: operation)
+      let started = try client.startPairing(start: start)
+      pendingStart = nil
+      operation = started
+      requestRoute(mode.route)
+      apply(operation: started)
     } catch {
-      self.operation = nil
+      operation = nil
       progress = .finished(.createFailed)
+      requestRoute(mode.route)
     }
   }
 
@@ -47,41 +63,27 @@ extension MainFlowModel {
     }
   }
 
-  func syncPairingFromCore() {
-    if let current = client.pairingOperation() {
-      if operation == nil && mode == nil {
-        switch current.progress() {
-        case .preparing, .waiting, .confirming, .credentialReady, .checking, .connecting:
-          mode =
-            current.recoveringReceiver()
-            ? .recoverReceiver : (current.addingSender() ? .addSender : .enrollment)
-          operation = current
-          apply(operation: current)
-        default:
-          break
-        }
-      } else {
-        operation = current
-        apply(operation: current)
-      }
-    } else if let current = operation {
-      // Core drops `pairing_operation()` after promotion; keep reading the retained handle.
+  func syncPairingFromCore(isInitialAttach: Bool = false) {
+    if let current = operation {
       apply(operation: current)
+    } else if mode == nil, let current = client.pairingOperation() ?? startupOperation {
+      startupOperation = nil
+      operation = current
+      mode = current.pairingMode
+      apply(operation: current, initial: isInitialAttach)
     }
     checkRecoveryReconciled()
   }
 
-  func apply(operation: any PairingOperationHandle) {
-    if mode == nil {
-      mode =
-        operation.recoveringReceiver()
-        ? .recoverReceiver : (operation.addingSender() ? .addSender : .enrollment)
+  func apply(operation: any PairingOperationHandle, initial: Bool = false) {
+    if mode == nil || initial {
+      mode = operation.pairingMode
     }
     let newProgress = operation.progress()
     let newQr = operation.qr()
     switch newProgress {
     case .completed(let pairingId):
-      handleCompleted(pairingId: pairingId, qr: newQr)
+      handleCompleted(pairingId: pairingId, qr: newQr, initial: initial)
     case .recoveryConnected:
       progress = .recoveryConnected
       qr = newQr
@@ -99,7 +101,7 @@ extension MainFlowModel {
     }
   }
 
-  func handleCompleted(pairingId: String, qr newQr: PairingQr?) {
+  func handleCompleted(pairingId: String, qr newQr: PairingQr?, initial: Bool) {
     let currentMode = mode ?? .enrollment
     if currentMode == .recoverReceiver {
       completedPairingId = pairingId
@@ -110,12 +112,13 @@ extension MainFlowModel {
       return
     }
     let presented = isMainVisible && currentRoute == currentMode.route
-    if completedPairingId == pairingId, case .completed = progress, presented {
+    let canPresent = presented || (initial && currentRoute == currentMode.route)
+    if completedPairingId == pairingId, case .completed = progress, canPresent {
       qr = newQr
       return
     }
     completedPairingId = pairingId
-    guard presented else {
+    guard canPresent else {
       finishPairingToDevices()
       return
     }
@@ -133,17 +136,21 @@ extension MainFlowModel {
     }
     let rawSeconds = newQr?.remainingSeconds ?? seconds
     let coreSeconds = min(rawSeconds, PairingCountdown.maximumSeconds)
+    let now = self.now()
     let matrixChanged = lastQRMatrix != newQr?.matrix
-    if countdown == nil || lastCoreSeconds != coreSeconds || matrixChanged {
-      countdown = PairingCountdown(seconds: coreSeconds, startedAt: now())
-      lastCoreSeconds = coreSeconds
+    if countdown == nil || matrixChanged {
+      countdown = PairingCountdown(seconds: coreSeconds, startedAt: now)
       lastQRMatrix = newQr?.matrix
+      return
+    }
+    let currentRemaining = countdown?.remaining(at: now) ?? 0
+    if coreSeconds < currentRemaining {
+      countdown = PairingCountdown(seconds: coreSeconds, startedAt: now)
     }
   }
 
   func clearCountdown() {
     countdown = nil
-    lastCoreSeconds = nil
     lastQRMatrix = nil
   }
 
@@ -157,6 +164,8 @@ extension MainFlowModel {
   }
 
   func finishPairingToDevices() {
+    startupOperation = nil
+    pendingStart = nil
     operation = nil
     mode = nil
     progress = nil

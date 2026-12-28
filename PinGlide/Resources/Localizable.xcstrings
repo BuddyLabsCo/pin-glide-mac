@@ -171,57 +171,6 @@
         }
       }
     },
-    "welcome.chip.e2e": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local E2E Decryption"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本地端到端解密"
-          }
-        }
-      }
-    },
-    "welcome.chip.menu_bar": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Menu Bar Resident"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "菜单栏常驻"
-          }
-        }
-      }
-    },
-    "welcome.chip.shortcut": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Global Copy Shortcut"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全局快捷复制"
-          }
-        }
-      }
-    },
     "welcome.illustration.new_sms": {
       "extractionState": "manual",
       "localizations": {
@@ -375,6 +324,23 @@
         }
       }
     },
+    "pairing.back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返回"
+          }
+        }
+      }
+    },
     "pairing.title": {
       "extractionState": "manual",
       "localizations": {
@@ -422,6 +388,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复接收端"
+          }
+        }
+      }
+    },
+    "pairing.qr_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR code"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "二维码"
           }
         }
       }

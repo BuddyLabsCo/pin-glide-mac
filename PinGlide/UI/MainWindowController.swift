@@ -5,30 +5,39 @@ import SwiftUI
 @MainActor
 public final class MainWindowController: NSWindowController, NSWindowDelegate {
   public private(set) var contentSize: CGSize
+  public let localization: LocalizationController
   public var onClose: (() -> Void)?
   private let hostingView: NSHostingView<AnyView>
+  nonisolated(unsafe) private var localizationObserver: NSObjectProtocol?
 
   public convenience init(
     rootView: AnyView? = nil,
-    contentSize: CGSize = CGSize(width: 396, height: 560)
+    contentSize: CGSize = CGSize(width: 396, height: 560),
+    localization: LocalizationController = LocalizationController()
   ) {
     if let rootView {
-      self.init(rootView: rootView, contentSize: contentSize)
+      self.init(rootView: rootView, contentSize: contentSize, localization: localization)
     } else {
       self.init(
         rootView: AnyView(
           MainRootView(
             route: .welcome,
-            localization: LocalizationController(),
+            localization: localization,
             reduceMotion: ReduceMotionObserver()
           )),
-        contentSize: contentSize
+        contentSize: contentSize,
+        localization: localization
       )
     }
   }
 
-  public init(rootView: AnyView, contentSize: CGSize) {
+  public init(
+    rootView: AnyView,
+    contentSize: CGSize,
+    localization: LocalizationController = LocalizationController()
+  ) {
     self.contentSize = contentSize
+    self.localization = localization
     let hosting = NSHostingView(rootView: rootView)
     hosting.sizingOptions = []
     hosting.translatesAutoresizingMaskIntoConstraints = true
@@ -46,19 +55,33 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.isReleasedWhenClosed = false
     window.tabbingMode = .disallowed
     window.isRestorable = false
+    window.isOpaque = false
+    window.backgroundColor = .clear
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
-    if #available(macOS 11.0, *) {
-      window.titlebarSeparatorStyle = .none
-    }
+    window.titlebarSeparatorStyle = .none
+    window.title = localization.localized("product.name")
     window.delegate = self
     window.contentView = hosting
     applyFixedSize(contentSize)
+    localizationObserver = MainActorNotificationObserver.observe(
+      center: localization.notificationCenter,
+      name: LocalizationController.didChangeNotification,
+      object: localization
+    ) { [weak self] in
+      self?.refreshWindowTitle()
+    }
     window.center()
   }
 
   required init?(coder: NSCoder) {
     fatalError("MainWindowController does not support NSCoder")
+  }
+
+  deinit {
+    if let localizationObserver {
+      localization.notificationCenter.removeObserver(localizationObserver)
+    }
   }
 
   public var isVisible: Bool {
@@ -67,6 +90,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   public func show() {
     showWindow(nil)
+    alignTrafficLights()
     window?.makeKeyAndOrderFront(nil)
   }
 
@@ -87,6 +111,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     false
   }
 
+  private func refreshWindowTitle() {
+    window?.title = localization.localized("product.name")
+  }
+
   private func applyFixedSize(_ size: CGSize) {
     guard let window else { return }
     window.styleMask.remove(.resizable)
@@ -94,5 +122,17 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.contentMaxSize = size
     window.setContentSize(size)
     window.standardWindowButton(.zoomButton)?.isEnabled = false
+    alignTrafficLights()
+  }
+
+  private func alignTrafficLights() {
+    guard let window,
+      let closeButton = window.standardWindowButton(.closeButton),
+      let container = closeButton.superview?.superview,
+      let host = container.superview
+    else { return }
+    let containerHeight = container.frame.height
+    let topOffset = max(0, (MainTitlebar.height - containerHeight) / 2)
+    container.frame.origin.y = host.bounds.height - containerHeight - topOffset
   }
 }

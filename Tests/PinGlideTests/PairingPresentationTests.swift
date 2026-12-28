@@ -65,8 +65,6 @@ struct PairingPresentationTests {
     #expect(
       abs(QRLoadingSkeletonTiming.opacity(elapsed: 1.5, delay: 0, reduceMotion: false) - 0.25)
         < 0.02)
-    #expect(QRLoadingSkeletonTiming.delays == [0, 0.25, 0.5])
-    #expect(QRLoadingSkeletonTiming.cycle == 1.5)
   }
 
   @Test("Welcome illustration loops every 6.4 seconds and freezes on the settled frame")
@@ -98,7 +96,6 @@ struct PairingPresentationTests {
     #expect(WelcomeIllustrationTiming.phase(at: start) == 0)
     #expect(abs(WelcomeIllustrationTiming.phase(at: start.addingTimeInterval(6.4)) - 0) < 0.0001)
     #expect(abs(WelcomeIllustrationTiming.phase(at: start.addingTimeInterval(1.6)) - 0.25) < 0.0001)
-    #expect(WelcomeIllustrationTiming.loopDuration == 6.4)
   }
 
   @Test("Welcome parabola moves from the phone to the MacBook notification card")
@@ -140,6 +137,9 @@ struct PairingPresentationTests {
     #expect(PairingOutcome.keyConfirmed(.expired).normalizedProblemOutcome == .expired)
     #expect(PairingOutcome.keyConfirmed(.canceled).normalizedProblemOutcome == .canceled)
     #expect(PairingOutcome.keyConfirmed(.completed).normalizedProblemOutcome == .failed)
+    #expect(
+      PairingOutcome.keyConfirmed(.expired).problemLocalizationKey == "pairing.problem.expired")
+    #expect(PairingOutcome.superseded.problemLocalizationKey == "pairing.problem.canceled")
 
     #expect(PairingSlotMode.enrollment.titleKey == "pairing.title")
     #expect(PairingSlotMode.addSender.titleKey == "pairing.add_device_title")

@@ -1,4 +1,3 @@
-import AppKit
 import SwiftUI
 
 enum PairingSlotMode: Equatable, Sendable {
@@ -9,11 +8,15 @@ enum PairingSlotMode: Equatable, Sendable {
 
 struct PairingSlot: View {
   let localization: LocalizationController
-  let mode: PairingSlotMode
   let reduceMotion: ReduceMotionObserver
   let flow: MainFlowModel?
 
   @FocusState private var nameFieldFocused: Bool
+  @State private var focusRequest = 0
+
+  private var mode: PairingSlotMode {
+    flow?.mode ?? .enrollment
+  }
 
   private var progress: PairingProgress {
     flow?.progress ?? .preparing
@@ -22,6 +25,10 @@ struct PairingSlot: View {
   private var isWaiting: Bool {
     if case .waiting = progress { return true }
     return false
+  }
+
+  private var showsQRQuietZone: Bool {
+    isWaiting && flow?.qr?.matrix != nil
   }
 
   private var isProblem: Bool {
@@ -76,6 +83,7 @@ struct PairingSlot: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(localization.localized("pairing.back"))
         .accessibilityIdentifier("pairing.back")
       }
       Text(localization.localized(mode.titleKey))
@@ -97,13 +105,13 @@ struct PairingSlot: View {
 
   private var stageFrame: some View {
     ZStack {
-      RoundedRectangle(cornerRadius: 16, style: .continuous)
-        .fill(isWaiting ? Color.white : PinGlideColor.stageFrameBackground)
+      RoundedRectangle(cornerRadius: PinGlideRadius.displayFrame, style: .continuous)
+        .fill(showsQRQuietZone ? Color.white : PinGlideColor.stageFrameBackground)
       frameContent
     }
     .frame(width: 176, height: 176)
     .overlay(
-      RoundedRectangle(cornerRadius: 16, style: .continuous)
+      RoundedRectangle(cornerRadius: PinGlideRadius.displayFrame, style: .continuous)
         .stroke(PinGlideColor.cardBorder, lineWidth: 1)
     )
     .shadow(color: Color.black.opacity(0.08), radius: 10, x: 0, y: 6)
@@ -115,7 +123,10 @@ struct PairingSlot: View {
     switch progress {
     case .waiting:
       if let matrix = flow?.qr?.matrix {
-        QrMatrixView(matrix: matrix)
+        QrMatrixView(
+          matrix: matrix,
+          accessibilityLabel: localization.localized("pairing.qr_label")
+        )
       } else {
         QRLoadingSkeletonView(reduceMotion: reduceMotion.reduceMotion)
       }
@@ -149,7 +160,7 @@ struct PairingSlot: View {
   private func nameForm(_ flow: MainFlowModel) -> some View {
     VStack(alignment: .leading, spacing: 7) {
       Text(localization.localized("sender.device_name"))
-        .font(.system(size: 11.5, weight: .medium))
+        .font(PinGlideTypography.caption.weight(.medium))
         .foregroundStyle(PinGlideColor.textSecondary)
       TextField(
         "",
@@ -164,11 +175,12 @@ struct PairingSlot: View {
       .focused($nameFieldFocused)
       .onSubmit {
         flow.submitSenderName()
+        requestNameFocus()
       }
       .accessibilityIdentifier("sender.name_field")
       if let error = flow.nameError {
         Text(localization.localized(error.localizationKey))
-          .font(.system(size: 11.5))
+          .font(PinGlideTypography.caption)
           .foregroundStyle(PinGlideColor.dangerText)
           .lineLimit(1)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -178,6 +190,7 @@ struct PairingSlot: View {
         Spacer(minLength: 0)
         PinGlideButton(title: localization.localized("sender.done"), kind: .primary) {
           flow.submitSenderName()
+          requestNameFocus()
         }
         .accessibilityIdentifier("sender.done")
       }
@@ -185,6 +198,7 @@ struct PairingSlot: View {
     }
     .frame(maxWidth: 300, alignment: .leading)
     .padding(.top, 4)
+    .background(WindowCaretToEndBridge(request: focusRequest))
     .onAppear {
       requestNameFocus()
     }
@@ -197,15 +211,7 @@ struct PairingSlot: View {
   }
 
   private func requestNameFocus() {
-    Task { @MainActor in
-      nameFieldFocused = true
-      DispatchQueue.main.async {
-        guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: \.isVisible),
-          let editor = window.firstResponder as? NSTextView
-        else { return }
-        editor.setSelectedRange(
-          NSRange(location: (editor.string as NSString).length, length: 0))
-      }
-    }
+    nameFieldFocused = true
+    focusRequest += 1
   }
 }

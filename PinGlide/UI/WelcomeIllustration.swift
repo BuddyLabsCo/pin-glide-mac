@@ -150,11 +150,13 @@ struct WelcomeIllustrationView: View {
     }
     .frame(maxWidth: .infinity)
     .frame(height: 196)
+    .clipShape(RoundedRectangle(cornerRadius: PinGlideRadius.displayFrame, style: .continuous))
     .accessibilityHidden(true)
   }
 
   private struct Palette {
     let orb: Color
+    let secondaryOrb: Color
     let ring: Color
     let surface: Color
     let screen: Color
@@ -171,18 +173,18 @@ struct WelcomeIllustrationView: View {
   private var palette: Palette {
     if colorScheme == .dark {
       return Palette(
-        orb: color(0x133A35), ring: color(0x438A7C), surface: color(0x1B2E2B),
-        screen: color(0x112220), card: color(0x233633), code: color(0xE7F7F4),
-        macBar: color(0x1A302D), notch: color(0x0D1716), base: color(0x2C443F),
-        label: color(0x9AB5AF), checkBackground: color(0x45DBC9, alpha: 0.18),
-        checkStroke: color(0x45DBC9)
+        orb: color(0x133A35), secondaryOrb: color(0x184742), ring: color(0x438A7C),
+        surface: color(0x1B2E2B), screen: color(0x112220), card: color(0x233633),
+        code: color(0xE7F7F4), macBar: color(0x1A302D), notch: color(0x0D1716),
+        base: color(0x2C443F), label: color(0x9AB5AF),
+        checkBackground: color(0x45DBC9, alpha: 0.18), checkStroke: color(0x45DBC9)
       )
     }
     return Palette(
-      orb: color(0xDDF3EA), ring: color(0x8EB5A6), surface: color(0xF7FFFB),
-      screen: color(0xEAF6F0), card: color(0xFFFFFF), code: color(0x15362E),
-      macBar: color(0xD7EBE3), notch: color(0x223430), base: color(0xC8DED5),
-      label: color(0x4B6660), checkBackground: color(0xE2F3EB),
+      orb: color(0xDDF3EA), secondaryOrb: color(0xCDEEE4), ring: color(0x8EB5A6),
+      surface: color(0xF7FFFB), screen: color(0xEAF6F0), card: color(0xFFFFFF),
+      code: color(0x15362E), macBar: color(0xD7EBE3), notch: color(0x223430),
+      base: color(0xC8DED5), label: color(0x4B6660), checkBackground: color(0xE2F3EB),
       checkStroke: color(0x006B60)
     )
   }
@@ -201,7 +203,7 @@ struct WelcomeIllustrationView: View {
 
     drawBackdrop(&context, palette: palette)
     drawPhone(&context, palette: palette, frame: frame)
-    drawMacBook(&context, palette: palette, frame: frame)
+    drawMacBook(&context, palette: palette)
     drawFlight(&context, frame: frame)
     drawNotification(&context, palette: palette, frame: frame)
   }
@@ -213,7 +215,7 @@ struct WelcomeIllustrationView: View {
     )
     context.fill(
       Path(ellipseIn: CGRect(x: 248, y: 10, width: 108, height: 108)),
-      with: .color(palette.orb.opacity(0.7))
+      with: .color(palette.secondaryOrb.opacity(0.7))
     )
     var arc = Path()
     arc.move(to: CGPoint(x: 88, y: 106))
@@ -277,7 +279,7 @@ struct WelcomeIllustrationView: View {
     }
   }
 
-  private func drawMacBook(_ context: inout GraphicsContext, palette: Palette, frame: Frame) {
+  private func drawMacBook(_ context: inout GraphicsContext, palette: Palette) {
     context.fill(
       Path(roundedRect: CGRect(x: 166, y: 76, width: 184, height: 114), cornerRadius: 11),
       with: .color(palette.surface)
@@ -379,11 +381,6 @@ struct WelcomeIllustrationView: View {
   }
 
   private func color(_ value: UInt32, alpha: Double = 1) -> Color {
-    Color(
-      red: Double((value >> 16) & 0xFF) / 255,
-      green: Double((value >> 8) & 0xFF) / 255,
-      blue: Double(value & 0xFF) / 255,
-      opacity: alpha
-    )
+    PinGlideColor.fixed(value, opacity: CGFloat(alpha))
   }
 }

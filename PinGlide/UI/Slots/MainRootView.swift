@@ -7,13 +7,18 @@ struct MainRootView: View {
   var flow: MainFlowModel?
   var onOpenSettings: (() -> Void)?
 
+  private var showsSettingsGear: Bool {
+    guard route == .devices else { return false }
+    return (flow?.registration.status ?? .registered) != .unregistered
+  }
+
   var body: some View {
     ZStack {
       PinGlideWindowBackdrop()
       VStack(spacing: 0) {
         MainTitlebar(
           localization: localization,
-          showsSettingsGear: route == .devices,
+          showsSettingsGear: showsSettingsGear,
           onOpenSettings: onOpenSettings
         )
         content
@@ -34,22 +39,9 @@ struct MainRootView: View {
         onGetStarted: {
           flow?.startEnrollment()
         })
-    case .pairing:
+    case .pairing, .addSender, .recoverReceiver:
       PairingSlot(
         localization: localization,
-        mode: .enrollment,
-        reduceMotion: reduceMotion,
-        flow: flow)
-    case .addSender:
-      PairingSlot(
-        localization: localization,
-        mode: .addSender,
-        reduceMotion: reduceMotion,
-        flow: flow)
-    case .recoverReceiver:
-      PairingSlot(
-        localization: localization,
-        mode: .recoverReceiver,
         reduceMotion: reduceMotion,
         flow: flow)
     case .devices:

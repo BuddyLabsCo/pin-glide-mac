@@ -18,8 +18,9 @@ final class MainFlowModel {
 
   @ObservationIgnored var operation: (any PairingOperationHandle)?
   @ObservationIgnored var completedPairingId: String?
-  @ObservationIgnored var lastCoreSeconds: UInt64?
   @ObservationIgnored var lastQRMatrix: QrMatrix?
+  @ObservationIgnored var startupOperation: (any PairingOperationHandle)?
+  @ObservationIgnored var pendingStart: PairingStart?
   @ObservationIgnored let now: @MainActor () -> Date
   @ObservationIgnored var onRouteRequest: ((MainRoute) -> Void)?
 
@@ -34,15 +35,12 @@ final class MainFlowModel {
     self.currentRoute = initialRoute
     self.now = now
     registration = client.receiverRegistration().snapshot()
-    client.eventHandler = { [weak self] event in
-      self?.handle(event)
-    }
   }
 
   func attach(route: MainRoute) {
     currentRoute = route
     refreshRegistration()
-    syncPairingFromCore()
+    syncPairingFromCore(isInitialAttach: true)
   }
 
   func routeDidChange(_ route: MainRoute) {
@@ -77,10 +75,12 @@ final class MainFlowModel {
   }
 
   func startAddSender() {
+    if resumeBackgroundPairing(for: .addSender) { return }
     startPairing(mode: .addSender, start: .addSender)
   }
 
   func startRecoverReceiver() {
+    if resumeBackgroundPairing(for: .recoverReceiver) { return }
     startPairing(mode: .recoverReceiver, start: .recoverReceiver)
   }
 
@@ -99,7 +99,7 @@ final class MainFlowModel {
 
   func performProblemAction() {
     guard case .finished(let outcome) = progress else { return }
-    if outcome == .recoveryUnavailable {
+    if outcome.normalizedProblemOutcome == .recoveryUnavailable {
       registerNewReceiver()
     } else {
       refreshPairing()
@@ -108,8 +108,11 @@ final class MainFlowModel {
 
   func refreshPairing() {
     guard let previous = operation else {
-      let mode = mode ?? .enrollment
-      startPairing(mode: mode, start: startForMode(mode))
+      let currentMode = mode ?? .enrollment
+      startPairing(
+        mode: currentMode,
+        start: pendingStart ?? startForMode(currentMode)
+      )
       return
     }
     do {
@@ -121,12 +124,20 @@ final class MainFlowModel {
         finishPairingToDevices()
       }
     } catch {
+      operation = nil
       progress = .finished(.failed)
       qr = nil
-      countdown = nil
-      lastCoreSeconds = nil
-      lastQRMatrix = nil
+      clearCountdown()
+      completedPairingId = nil
     }
+  }
+
+  private func resumeBackgroundPairing(for target: PairingSlotMode) -> Bool {
+    guard mode == target, let operation else { return false }
+    requestRoute(target.route)
+    apply(operation: operation)
+    refreshRegistration()
+    return true
   }
 
   // MARK: - Sender naming

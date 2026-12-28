@@ -49,6 +49,9 @@ func makeTestFlow(
     initialRoute: route,
     now: { clock.now }
   )
+  client.eventHandler = { [weak flow] event in
+    flow?.handle(event)
+  }
   return TestFlowHarness(client: client, localization: localization, flow: flow)
 }
 

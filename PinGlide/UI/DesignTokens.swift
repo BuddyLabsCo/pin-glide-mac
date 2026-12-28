@@ -44,6 +44,8 @@ public enum PinGlideColor {
     light: 0xFFFFFF, dark: 0x2C3735, darkAlpha: 0.76)
   public static let titlebarBackground = adaptive(
     light: 0xF5F9F8, dark: 0x232C2B, lightAlpha: 0.72, darkAlpha: 0.74)
+  public static let windowBackgroundTint = adaptive(
+    light: 0xE8FBF6, dark: 0x123132, lightAlpha: 0.78, darkAlpha: 0.92)
 
   public static let popupBackground = adaptive(
     light: 0xFBFDFC, dark: 0x222C2B, lightAlpha: 0.86, darkAlpha: 0.84)
@@ -71,6 +73,10 @@ public enum PinGlideColor {
         return isDark ? darkColor : lightColor
       })
   }
+  public static func fixed(_ hex: UInt32, opacity: CGFloat = 1) -> Color {
+    Color(nsColor: makeColor(hex: hex, alpha: opacity))
+  }
+
   private static func makeColor(hex: UInt32, alpha: CGFloat) -> NSColor {
     let red = CGFloat((hex >> 16) & 0xFF) / 255
     let green = CGFloat((hex >> 8) & 0xFF) / 255
@@ -89,6 +95,7 @@ public enum PinGlideRadius {
 
 public enum PinGlideTypography {
   public static let body = Font.system(size: 13)
+  public static let lead = Font.system(size: 14)
   public static let bodyEmphasized = Font.system(size: 13, weight: .semibold)
   public static let secondary = Font.system(size: 12)
   public static let caption = Font.system(size: 11.5)

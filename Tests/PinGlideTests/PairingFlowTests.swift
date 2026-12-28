@@ -160,10 +160,15 @@ struct PairingFlowTests {
     #expect(flow.problemActionKey == "pairing.action.refresh_qr")
     client.startPairingError = nil
 
-    let outcomes: [PairingOutcome] = [
-      .createFailed, .expired, .canceled, .failed, .enrollmentUnavailable, .recoveryUnavailable,
+    let outcomes: [(PairingOutcome, String)] = [
+      (.createFailed, "Could not prepare the pairing QR code."),
+      (.expired, "The QR code has expired."),
+      (.canceled, "Pairing was canceled."),
+      (.failed, "Pairing failed. Please try again."),
+      (.enrollmentUnavailable, "Could not verify the local registration state."),
+      (.recoveryUnavailable, "This Receiver cannot be recovered."),
     ]
-    for outcome in outcomes {
+    for (outcome, expectedStatus) in outcomes {
       let harness = makeTestFlow()
       let freshClient = harness.client
       let freshFlow = harness.flow
@@ -171,10 +176,7 @@ struct PairingFlowTests {
       handle.progressValue = .finished(outcome)
       freshClient.emit(.refresh)
       #expect(freshFlow.progress == .finished(outcome))
-      let key = try #require(
-        outcome.normalizedProblemOutcome.problemLocalizationKey)
-      let expected = freshFlow.localization.localized(key)
-      #expect(freshFlow.statusText(at: Date()) == expected)
+      #expect(freshFlow.statusText(at: Date()) == expectedStatus)
       #expect(freshFlow.problemActionKey != nil)
       #expect(freshFlow.showsPrimaryProblemAction == (outcome == .recoveryUnavailable))
     }

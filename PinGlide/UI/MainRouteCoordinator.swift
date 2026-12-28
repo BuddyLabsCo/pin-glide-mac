@@ -34,7 +34,8 @@ public final class MainRouteCoordinator {
     route: MainRoute = .welcome,
     localization: LocalizationController = LocalizationController(),
     reduceMotion: ReduceMotionObserver = ReduceMotionObserver(),
-    client: ReceiverCoreClient? = nil
+    client: ReceiverCoreClient? = nil,
+    reception: ReceptionStart? = nil
   ) {
     self.route = route
     self.localization = localization
@@ -45,7 +46,8 @@ public final class MainRouteCoordinator {
     flow = mainFlow
     let main = MainWindowController(
       rootView: AnyView(EmptyView()),
-      contentSize: MainRoute.contentSize(for: route)
+      contentSize: MainRoute.contentSize(for: route),
+      localization: localization
     )
     mainWindowController = main
     let settings = SettingsWindowController(
@@ -60,11 +62,18 @@ public final class MainRouteCoordinator {
     settings.onClose = { [weak self] in
       self?.onWindowVisibilityChange?()
     }
+    mainFlow?.prepareStartup(reception)
+    if let mainFlow, mainFlow.mode != nil, mainFlow.currentRoute != self.route {
+      self.route = mainFlow.currentRoute
+    }
     mainFlow?.onRouteRequest = { [weak self] newRoute in
       self?.navigate(to: newRoute)
     }
+    client?.eventHandler = { [weak self] event in
+      self?.handleCoreEvent(event)
+    }
     reloadMainRoot()
-    mainFlow?.attach(route: route)
+    mainFlow?.attach(route: self.route)
   }
 
   public var isMainVisible: Bool {
@@ -83,10 +92,18 @@ public final class MainRouteCoordinator {
   }
 
   public func showMain(route newRoute: MainRoute? = nil) {
-    if let newRoute, newRoute != route {
-      route = newRoute
+    let targetRoute: MainRoute
+    if let newRoute {
+      targetRoute = newRoute
+    } else if let background = flow?.backgroundPairingMode {
+      targetRoute = background.route
+    } else {
+      targetRoute = route
+    }
+    if targetRoute != route {
+      route = targetRoute
       reloadMainRoot()
-      flow?.routeDidChange(newRoute)
+      flow?.routeDidChange(targetRoute)
     }
     mainWindowController.show()
     flow?.mainVisibilityDidChange(true)
@@ -107,6 +124,10 @@ public final class MainRouteCoordinator {
 
   public func closeSettings() {
     settingsWindowController.close()
+  }
+
+  private func handleCoreEvent(_ event: ReceiverCoreEvent) {
+    flow?.handle(event)
   }
 
   private func reloadMainRoot() {

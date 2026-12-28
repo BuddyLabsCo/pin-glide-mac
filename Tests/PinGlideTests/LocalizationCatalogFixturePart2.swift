@@ -1,5 +1,3 @@
-import Foundation
-
 let localizationCatalogEntriesPart2: [LocalizedCopyEntry] = [
   LocalizedCopyEntry(
     key: "pairing.action.refresh_qr",
@@ -15,6 +13,11 @@ let localizationCatalogEntriesPart2: [LocalizedCopyEntry] = [
     key: "pairing.add_device_title",
     en: "Add a device",
     zhHans: "添加设备",
+  ),
+  LocalizedCopyEntry(
+    key: "pairing.back",
+    en: "Back",
+    zhHans: "返回",
   ),
   LocalizedCopyEntry(
     key: "pairing.hint.recovery",
@@ -55,6 +58,11 @@ let localizationCatalogEntriesPart2: [LocalizedCopyEntry] = [
     key: "pairing.problem.recovery_unavailable",
     en: "This Receiver cannot be recovered.",
     zhHans: "无法恢复此接收端。",
+  ),
+  LocalizedCopyEntry(
+    key: "pairing.qr_label",
+    en: "QR code",
+    zhHans: "二维码",
   ),
   LocalizedCopyEntry(
     key: "pairing.recover_title",
@@ -317,21 +325,6 @@ let localizationCatalogEntriesPart2: [LocalizedCopyEntry] = [
     key: "shortcut.warning.common",
     en: "This is a common macOS shortcut. Use it anyway?",
     zhHans: "这是 macOS 常用快捷键，是否确认使用？",
-  ),
-  LocalizedCopyEntry(
-    key: "welcome.chip.e2e",
-    en: "Local E2E Decryption",
-    zhHans: "本地端到端解密",
-  ),
-  LocalizedCopyEntry(
-    key: "welcome.chip.menu_bar",
-    en: "Menu Bar Resident",
-    zhHans: "菜单栏常驻",
-  ),
-  LocalizedCopyEntry(
-    key: "welcome.chip.shortcut",
-    en: "Global Copy Shortcut",
-    zhHans: "全局快捷复制",
   ),
   LocalizedCopyEntry(
     key: "welcome.illustration.new_sms",

@@ -1,5 +1,19 @@
 import Foundation
 
+struct PairingProblemPresentation: Equatable, Sendable {
+  let localizationKey: String
+  let actionKey: String
+  let actionIsPrimary: Bool
+}
+
+extension PairingOperationHandle {
+  var pairingMode: PairingSlotMode {
+    if recoveringReceiver() { return .recoverReceiver }
+    if addingSender() { return .addSender }
+    return .enrollment
+  }
+}
+
 extension PairingSlotMode {
   var titleKey: String {
     switch self {
@@ -39,17 +53,49 @@ extension PairingOutcome {
     }
   }
 
-  var problemLocalizationKey: String? {
-    switch self {
-    case .createFailed: return "pairing.problem.create_failed"
-    case .enrollmentUnavailable: return "pairing.problem.enrollment_unavailable"
-    case .recoveryUnavailable: return "pairing.problem.recovery_unavailable"
-    case .failed: return "pairing.problem.failed"
-    case .expired: return "pairing.problem.expired"
-    case .canceled: return "pairing.problem.canceled"
-    case .superseded: return "pairing.problem.canceled"
-    case .keyConfirmed: return "pairing.problem.failed"
+  var problemPresentation: PairingProblemPresentation {
+    switch normalizedProblemOutcome {
+    case .createFailed:
+      return PairingProblemPresentation(
+        localizationKey: "pairing.problem.create_failed",
+        actionKey: "pairing.action.refresh_qr",
+        actionIsPrimary: false
+      )
+    case .enrollmentUnavailable:
+      return PairingProblemPresentation(
+        localizationKey: "pairing.problem.enrollment_unavailable",
+        actionKey: "pairing.action.try_again",
+        actionIsPrimary: false
+      )
+    case .recoveryUnavailable:
+      return PairingProblemPresentation(
+        localizationKey: "pairing.problem.recovery_unavailable",
+        actionKey: "pairing.register_new_receiver",
+        actionIsPrimary: true
+      )
+    case .expired:
+      return PairingProblemPresentation(
+        localizationKey: "pairing.problem.expired",
+        actionKey: "pairing.action.refresh_qr",
+        actionIsPrimary: false
+      )
+    case .canceled:
+      return PairingProblemPresentation(
+        localizationKey: "pairing.problem.canceled",
+        actionKey: "pairing.action.refresh_qr",
+        actionIsPrimary: false
+      )
+    case .failed, .superseded, .keyConfirmed:
+      return PairingProblemPresentation(
+        localizationKey: "pairing.problem.failed",
+        actionKey: "pairing.action.refresh_qr",
+        actionIsPrimary: false
+      )
     }
+  }
+
+  var problemLocalizationKey: String {
+    problemPresentation.localizationKey
   }
 }
 
@@ -69,12 +115,12 @@ extension MainFlowModel {
   var showsHeaderEscapeHatch: Bool {
     guard let mode, let progress else { return false }
     switch progress {
-    case .finished(.enrollmentUnavailable):
-      return true
-    case .finished(.recoveryUnavailable):
-      return false
-    case .finished:
-      return mode == .recoverReceiver
+    case .finished(let outcome):
+      switch outcome.normalizedProblemOutcome {
+      case .enrollmentUnavailable: return true
+      case .recoveryUnavailable: return false
+      default: return mode == .recoverReceiver
+      }
     case .waiting:
       return mode == .recoverReceiver
     default:
@@ -84,16 +130,12 @@ extension MainFlowModel {
 
   var problemActionKey: String? {
     guard case .finished(let outcome) = progress else { return nil }
-    switch outcome {
-    case .recoveryUnavailable: return "pairing.register_new_receiver"
-    case .enrollmentUnavailable: return "pairing.action.try_again"
-    default: return "pairing.action.refresh_qr"
-    }
+    return outcome.problemPresentation.actionKey
   }
 
   var showsPrimaryProblemAction: Bool {
-    if case .finished(.recoveryUnavailable) = progress { return true }
-    return false
+    guard case .finished(let outcome) = progress else { return false }
+    return outcome.problemPresentation.actionIsPrimary
   }
 
   var waitingHintKey: String? {
@@ -131,8 +173,7 @@ extension MainFlowModel {
     case .completed, .recoveryConnected:
       return localization.localized("pairing.stage.complete")
     case .finished(let outcome):
-      return localization.localized(
-        outcome.normalizedProblemOutcome.problemLocalizationKey ?? "pairing.problem.failed")
+      return localization.localized(outcome.problemPresentation.localizationKey)
     }
   }
 }

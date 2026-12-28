@@ -62,8 +62,8 @@ struct QrMatrixShape: Shape {
 
   func path(in rect: CGRect) -> Path {
     var path = Path()
-    for module in layout.darkModules {
-      path.addRect(layout.moduleRect(row: module.row, column: module.column, in: rect))
+    for moduleRect in layout.darkRects(in: rect) {
+      path.addRect(moduleRect)
     }
     return path
   }
@@ -71,9 +71,9 @@ struct QrMatrixShape: Shape {
 
 struct QrMatrixView: View {
   let matrix: QrMatrix
+  let accessibilityLabel: String
 
-  private static let foreground = Color(
-    red: Double(0x1B) / 255, green: Double(0x30) / 255, blue: Double(0x2B) / 255)
+  private static let foreground = PinGlideColor.fixed(0x1B302B)
 
   var body: some View {
     Group {
@@ -85,7 +85,7 @@ struct QrMatrixView: View {
       }
     }
     .frame(width: 152, height: 152)
-    .accessibilityLabel("QR code")
+    .accessibilityLabel(accessibilityLabel)
     .accessibilityIdentifier("pairing.qr")
   }
 }
@@ -108,8 +108,7 @@ struct QRLoadingSkeletonTiming {
 struct QRLoadingSkeletonView: View {
   let reduceMotion: Bool
 
-  private static let color = Color(
-    red: Double(0x5B) / 255, green: Double(0xB4) / 255, blue: Double(0x9C) / 255)
+  private static let color = PinGlideColor.fixed(0x5BB49C)
 
   private struct SkeletonShape {
     let rect: CGRect
