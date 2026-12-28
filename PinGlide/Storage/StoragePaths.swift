@@ -20,6 +20,10 @@ public struct StoragePaths: Equatable, Sendable {
     applicationSupportDirectory.appendingPathComponent("settings.json")
   }
 
+  public var instanceLockFileURL: URL {
+    applicationSupportDirectory.appendingPathComponent("instance.lock")
+  }
+
   public init(applicationSupportDirectory: URL) {
     self.applicationSupportDirectory = applicationSupportDirectory
   }

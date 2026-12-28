@@ -93,19 +93,13 @@ public final class HostSettingsStore: Sendable {
   }
 
   public func save(_ settings: HostSettings) throws {
-    guard HostSettings.isValidPopupDuration(settings.popupDurationSeconds) else {
-      throw HostSettingsStoreError.invalidDuration(settings.popupDurationSeconds)
+    let normalized = try Self.validated(settings)
+    try state.withLock { state in
+      try saveLocked(normalized, state: &state)
     }
-    if let display = settings.popupDisplay, display <= 0 {
-      throw HostSettingsStoreError.invalidPopupDisplay(display)
-    }
-    let normalized = HostSettings(
-      language: settings.language,
-      launchAtLoginInitialized: settings.launchAtLoginInitialized,
-      popupDurationSeconds: settings.popupDurationSeconds,
-      popupDisplay: settings.popupDisplay,
-      shortcut: settings.shortcut
-    )
+  }
+
+  public func update(_ mutate: @Sendable (inout HostSettings) -> Void) throws {
     try state.withLock { state in
       let current = readFromDisk()
       guard current.isWritable else {
@@ -113,15 +107,48 @@ public final class HostSettingsStore: Sendable {
         state.cachedState = current.state
         throw HostSettingsStoreError.readOnly(current.state)
       }
-      let data = HostSettingsJSON.encode(normalized)
-      do {
-        try writeAtomically(data)
-      } catch {
-        throw HostSettingsStoreError.writeFailed(String(describing: error))
-      }
-      state.cachedSettings = normalized
-      state.cachedState = .valid
+      var updated = current.settings
+      mutate(&updated)
+      let normalized = try Self.validated(updated)
+      try writeLocked(normalized, state: &state)
     }
+  }
+
+  private static func validated(_ settings: HostSettings) throws -> HostSettings {
+    guard HostSettings.isValidPopupDuration(settings.popupDurationSeconds) else {
+      throw HostSettingsStoreError.invalidDuration(settings.popupDurationSeconds)
+    }
+    if let display = settings.popupDisplay, display <= 0 {
+      throw HostSettingsStoreError.invalidPopupDisplay(display)
+    }
+    return HostSettings(
+      language: settings.language,
+      launchAtLoginInitialized: settings.launchAtLoginInitialized,
+      popupDurationSeconds: settings.popupDurationSeconds,
+      popupDisplay: settings.popupDisplay,
+      shortcut: settings.shortcut
+    )
+  }
+
+  private func saveLocked(_ normalized: HostSettings, state: inout State) throws {
+    let current = readFromDisk()
+    guard current.isWritable else {
+      state.cachedSettings = HostSettings()
+      state.cachedState = current.state
+      throw HostSettingsStoreError.readOnly(current.state)
+    }
+    try writeLocked(normalized, state: &state)
+  }
+
+  private func writeLocked(_ normalized: HostSettings, state: inout State) throws {
+    let data = HostSettingsJSON.encode(normalized)
+    do {
+      try writeAtomically(data)
+    } catch {
+      throw HostSettingsStoreError.writeFailed(String(describing: error))
+    }
+    state.cachedSettings = normalized
+    state.cachedState = .valid
   }
 
   private func readFromDisk() -> HostSettingsLoadResult {
@@ -164,7 +191,11 @@ public final class HostSettingsStore: Sendable {
     guard fchmod(descriptor, 0o600) == 0 else {
       throw POSIXWriteError(message: "chmod failed: \(posixMessage())")
     }
-    try writeAll(data, to: descriptor)
+    do {
+      try POSIXFileWriter.writeAll(data, to: descriptor)
+    } catch let failure as POSIXWriteFailure {
+      throw POSIXWriteError(message: "write failed: \(String(cString: strerror(failure.code)))")
+    }
     guard fsync(descriptor) == 0 else {
       throw POSIXWriteError(message: "fsync failed: \(posixMessage())")
     }
@@ -178,21 +209,6 @@ public final class HostSettingsStore: Sendable {
     }
     renamed = true
     syncDirectory(directory)
-  }
-
-  private func writeAll(_ data: Data, to descriptor: Int32) throws {
-    try data.withUnsafeBytes { raw in
-      guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-      var offset = 0
-      while offset < raw.count {
-        let written = write(descriptor, base + offset, raw.count - offset)
-        if written < 0 {
-          if errno == EINTR { continue }
-          throw POSIXWriteError(message: "write failed: \(posixMessage())")
-        }
-        offset += written
-      }
-    }
   }
 
   private func syncDirectory(_ directory: URL) {

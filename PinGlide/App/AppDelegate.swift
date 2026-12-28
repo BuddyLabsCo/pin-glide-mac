@@ -2,12 +2,29 @@ import AppKit
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-  private var client: LiveReceiverCoreClient?
-  private var coordinator: MainRouteCoordinator?
-  private var settingsStore: HostSettingsStore?
+  private var runtime: AppRuntimeController?
+
+  override init() {
+    super.init()
+  }
+
+  init(runtime: AppRuntimeController) {
+    self.runtime = runtime
+    super.init()
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
-    launchLive()
+    if runtime == nil {
+      runtime = AppComposition.makeLiveRuntime()
+    }
+    runtime?.start()
+  }
+
+  func applicationShouldHandleReopen(
+    _ sender: NSApplication, hasVisibleWindows flag: Bool
+  ) -> Bool {
+    runtime?.handleReopen()
+    return true
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -15,43 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    client?.stop()
-  }
-
-  private func launchLive() {
-    NSApp.setActivationPolicy(.regular)
-    do {
-      let paths = StoragePaths.default()
-      try paths.ensureDirectory()
-      let store = HostSettingsStore(paths: paths)
-      let loaded = store.load()
-      settingsStore = store
-      let localization = LocalizationController(preference: loaded.settings.language)
-      let protector = KeychainSecretProtector.makeDefault()
-      try? protector.prewarm()
-      let client = try LiveReceiverCoreClient(
-        storageDirectory: paths.applicationSupportDirectory,
-        secretProtector: protector
-      )
-      self.client = client
-      let reception = try client.startReceiver()
-      let route = Self.initialRoute(
-        registration: client.receiverRegistration().snapshot(),
-        operation: client.pairingOperation(),
-        reception: reception
-      )
-      let coordinator = MainRouteCoordinator(
-        route: route,
-        localization: localization,
-        client: client,
-        reception: reception
-      )
-      self.coordinator = coordinator
-      coordinator.showMain()
-    } catch {
-      NSLog("Pin Glide startup failed: \(error)")
-      NSApp.setActivationPolicy(.accessory)
-    }
+    runtime?.terminate()
   }
 
   static func initialRoute(

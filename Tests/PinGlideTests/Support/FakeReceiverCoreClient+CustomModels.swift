@@ -60,3 +60,10 @@ extension FakeReceiverCoreClient {
     lock.withLock { $0.isConfigured }(model)
   }
 }
+
+extension FakeReceiverCoreClient {
+  var startReceiverResult: ReceptionStart? {
+    get { lock.withLock { $0.startReceiverResult } }
+    set { lock.withLock { $0.startReceiverResult = newValue } }
+  }
+}

@@ -29,13 +29,15 @@ public final class MainRouteCoordinator {
   public let settingsWindowController: SettingsWindowController
   let flow: MainFlowModel?
   public var onWindowVisibilityChange: (@MainActor () -> Void)?
+  public var onOpenSettingsRequest: (@MainActor () -> Void)?
 
   public init(
     route: MainRoute = .welcome,
     localization: LocalizationController = LocalizationController(),
     reduceMotion: ReduceMotionObserver = ReduceMotionObserver(),
     client: ReceiverCoreClient? = nil,
-    reception: ReceptionStart? = nil
+    reception: ReceptionStart? = nil,
+    attachCoreEventHandler: Bool = true
   ) {
     self.route = route
     self.localization = localization
@@ -69,8 +71,10 @@ public final class MainRouteCoordinator {
     mainFlow?.onRouteRequest = { [weak self] newRoute in
       self?.navigate(to: newRoute)
     }
-    client?.eventHandler = { [weak self] event in
-      self?.handleCoreEvent(event)
+    if attachCoreEventHandler {
+      client?.eventHandler = { [weak self] event in
+        self?.handleCoreEvent(event)
+      }
     }
     reloadMainRoot()
     mainFlow?.attach(route: self.route)
@@ -126,7 +130,7 @@ public final class MainRouteCoordinator {
     settingsWindowController.close()
   }
 
-  private func handleCoreEvent(_ event: ReceiverCoreEvent) {
+  public func handleCoreEvent(_ event: ReceiverCoreEvent) {
     flow?.handle(event)
   }
 
@@ -140,7 +144,11 @@ public final class MainRouteCoordinator {
           reduceMotion: reduceMotion,
           flow: flow,
           onOpenSettings: { [weak self] in
-            self?.showSettings()
+            if let request = self?.onOpenSettingsRequest {
+              request()
+            } else {
+              self?.showSettings()
+            }
           }
         )))
   }

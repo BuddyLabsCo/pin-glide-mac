@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+enum WindowPresence {
+  static func isOpen(isClosing: Bool, isVisible: Bool, isMiniaturized: Bool) -> Bool {
+    !isClosing && (isVisible || isMiniaturized)
+  }
+}
+
 /// Fixed-size, non-resizable Main window shell with Zoom disabled.
 @MainActor
 public final class MainWindowController: NSWindowController, NSWindowDelegate {
@@ -10,6 +16,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   private let hostingView: NSHostingView<AnyView>
   nonisolated(unsafe) private var localizationObserver: NSObjectProtocol?
   private static let toolbarIdentifier = NSToolbar.Identifier("com.buddylabs.pinglide.main")
+  private var isClosing = false
 
   public convenience init(
     rootView: AnyView? = nil,
@@ -92,10 +99,15 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   public var isVisible: Bool {
-    window?.isVisible ?? false
+    WindowPresence.isOpen(
+      isClosing: isClosing,
+      isVisible: window?.isVisible ?? false,
+      isMiniaturized: window?.isMiniaturized ?? false
+    )
   }
 
   public func show() {
+    isClosing = false
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
   }
@@ -110,6 +122,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   public func windowWillClose(_ notification: Notification) {
+    isClosing = true
     onClose?()
   }
 
