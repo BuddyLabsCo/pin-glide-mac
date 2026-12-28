@@ -108,7 +108,7 @@ final class SystemMainMenuShortcutProvider: MainMenuShortcutProviding {
           )
         )
       }
-      if let submenu = item.submenu {
+      if !item.isHidden, let submenu = item.submenu {
         result.formUnion(bindings(in: submenu))
       }
     }
@@ -171,53 +171,32 @@ final class AppKitLocalKeyEventMonitor: LocalKeyEventMonitoring {
     handler?(event) ?? false
   }
 
-  private static func recordedEvent(from event: NSEvent) -> RecordedKeyEvent? {
+  static func recordedEvent(from event: NSEvent) -> RecordedKeyEvent? {
     switch event.type {
-    case .keyDown, .keyUp, .flagsChanged:
-      return keyEvent(
-        type: event.type,
-        keyCode: event.keyCode,
-        modifierFlags: event.modifierFlags,
-        isRepeat: event.isARepeat
-      )
-    case .systemDefined:
-      return systemDefinedEvent(subtype: event.subtype.rawValue, data1: event.data1)
-    default:
-      return nil
-    }
-  }
-
-  static func keyEvent(
-    type: NSEvent.EventType,
-    keyCode: UInt16,
-    modifierFlags: NSEvent.ModifierFlags,
-    isRepeat: Bool
-  ) -> RecordedKeyEvent? {
-    switch type {
     case .keyDown:
       return .keyDown(
-        keyCode: UInt32(keyCode),
-        modifiers: ShortcutModifiers(nsFlags: modifierFlags),
-        hasFunctionFlag: modifierFlags.contains(.function),
-        isRepeat: isRepeat
+        keyCode: UInt32(event.keyCode),
+        modifiers: ShortcutModifiers(nsFlags: event.modifierFlags),
+        hasFunctionFlag: event.modifierFlags.contains(.function),
+        isRepeat: event.isARepeat
       )
     case .keyUp:
       return .keyUp(
-        keyCode: UInt32(keyCode),
-        modifiers: ShortcutModifiers(nsFlags: modifierFlags)
+        keyCode: UInt32(event.keyCode),
+        modifiers: ShortcutModifiers(nsFlags: event.modifierFlags)
       )
     case .flagsChanged:
       return .flagsChanged(
-        modifiers: ShortcutModifiers(nsFlags: modifierFlags),
-        hasFunctionFlag: modifierFlags.contains(.function)
+        modifiers: ShortcutModifiers(nsFlags: event.modifierFlags),
+        hasFunctionFlag: event.modifierFlags.contains(.function)
       )
+    case .systemDefined:
+      guard event.subtype.rawValue == 8, (event.data1 & 0xFF00) >> 8 == 0x0A else {
+        return nil
+      }
+      return .systemMediaKey
     default:
       return nil
     }
-  }
-
-  static func systemDefinedEvent(subtype: Int16, data1: Int) -> RecordedKeyEvent? {
-    guard subtype == 8, (data1 & 0xFF00) >> 8 == 0x0A else { return nil }
-    return .systemMediaKey
   }
 }

@@ -213,10 +213,10 @@ struct ShortcutValidatorTests {
       title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
     copy.keyEquivalentModifierMask = [.command]
     copy.isEnabled = true
-    let undo = NSMenuItem(
+    let selectAll = NSMenuItem(
       title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-    undo.keyEquivalentModifierMask = [.command]
-    undo.isEnabled = true
+    selectAll.keyEquivalentModifierMask = [.command]
+    selectAll.isEnabled = true
     let uppercase = NSMenuItem(
       title: "Redo", action: Selector(("customRedo:")), keyEquivalent: "Z")
     uppercase.keyEquivalentModifierMask = [.command]
@@ -228,7 +228,7 @@ struct ShortcutValidatorTests {
     let separator = NSMenuItem.separator()
     submenu.addItem(custom)
     submenu.addItem(copy)
-    submenu.addItem(undo)
+    submenu.addItem(selectAll)
     submenu.addItem(uppercase)
     submenu.addItem(hidden)
     submenu.addItem(separator)
@@ -241,6 +241,7 @@ struct ShortcutValidatorTests {
     #expect(bindings.contains(MenuShortcutBinding(keyEquivalent: "q", modifiers: command)))
     #expect(bindings.contains(MenuShortcutBinding(keyEquivalent: "z", modifiers: shiftCommand)))
     #expect(!bindings.contains(MenuShortcutBinding(keyEquivalent: "c", modifiers: command)))
+    #expect(!bindings.contains(MenuShortcutBinding(keyEquivalent: "a", modifiers: command)))
     #expect(!bindings.contains(MenuShortcutBinding(keyEquivalent: "h", modifiers: command)))
     #expect(bindings.count == 2)
   }
@@ -309,48 +310,69 @@ struct ShortcutSystemSourcesTests {
     #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_End)) == "\u{F72B}")
     #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_PageUp)) == "\u{F72C}")
     #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_PageDown)) == "\u{F72D}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_ANSI_V)) == "v")
     #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_F1)) == "\u{F704}")
     #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_F20)) == "\u{F717}")
   }
 
   @Test("local key monitor translates keys and filters system-defined events")
-  func localKeyMonitorTranslation() {
+  func localKeyMonitorTranslation() throws {
     let commandFlags: NSEvent.ModifierFlags = [.command]
-    let down = AppKitLocalKeyEventMonitor.keyEvent(
-      type: .keyDown, keyCode: UInt16(kVK_ANSI_V), modifierFlags: commandFlags,
-      isRepeat: false)
+    let downEvent = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: commandFlags, timestamp: 0,
+        windowNumber: 0, context: nil, characters: "v", charactersIgnoringModifiers: "v",
+        isARepeat: false, keyCode: UInt16(kVK_ANSI_V)))
+    let down = AppKitLocalKeyEventMonitor.recordedEvent(from: downEvent)
     #expect(
       down
         == .keyDown(
           keyCode: UInt32(kVK_ANSI_V), modifiers: command, hasFunctionFlag: false,
           isRepeat: false))
-    let repeatDown = AppKitLocalKeyEventMonitor.keyEvent(
-      type: .keyDown, keyCode: UInt16(kVK_ANSI_V), modifierFlags: commandFlags,
-      isRepeat: true)
+    let repeatEvent = try #require(
+      NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: commandFlags, timestamp: 0,
+        windowNumber: 0, context: nil, characters: "v", charactersIgnoringModifiers: "v",
+        isARepeat: true, keyCode: UInt16(kVK_ANSI_V)))
+    let repeatDown = AppKitLocalKeyEventMonitor.recordedEvent(from: repeatEvent)
     #expect(
       repeatDown
         == .keyDown(
           keyCode: UInt32(kVK_ANSI_V), modifiers: command, hasFunctionFlag: false,
           isRepeat: true))
-    let up = AppKitLocalKeyEventMonitor.keyEvent(
-      type: .keyUp, keyCode: UInt16(kVK_ANSI_V), modifierFlags: [], isRepeat: false)
-    #expect(up == .keyUp(keyCode: UInt32(kVK_ANSI_V), modifiers: .none))
-    let flags = AppKitLocalKeyEventMonitor.keyEvent(
-      type: .flagsChanged, keyCode: 0, modifierFlags: [.shift, .function], isRepeat: false)
+    let upEvent = try #require(
+      NSEvent.keyEvent(
+        with: .keyUp, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+        context: nil, characters: "v", charactersIgnoringModifiers: "v", isARepeat: false,
+        keyCode: UInt16(kVK_ANSI_V)))
     #expect(
-      flags
+      AppKitLocalKeyEventMonitor.recordedEvent(from: upEvent)
+        == .keyUp(keyCode: UInt32(kVK_ANSI_V), modifiers: .none))
+    let flagsEvent = try #require(
+      NSEvent.keyEvent(
+        with: .flagsChanged, location: .zero, modifierFlags: [.shift, .function], timestamp: 0,
+        windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+        isARepeat: false, keyCode: UInt16(kVK_Shift)))
+    #expect(
+      AppKitLocalKeyEventMonitor.recordedEvent(from: flagsEvent)
         == .flagsChanged(
           modifiers: ShortcutModifiers(control: false, option: false, shift: true, command: false),
           hasFunctionFlag: true))
-    let mediaDown = AppKitLocalKeyEventMonitor.systemDefinedEvent(
-      subtype: 8, data1: 0x0A00)
-    #expect(mediaDown == .systemMediaKey)
-    let mediaUp = AppKitLocalKeyEventMonitor.systemDefinedEvent(
-      subtype: 8, data1: 0x0B00)
-    #expect(mediaUp == nil)
-    let unrelated = AppKitLocalKeyEventMonitor.systemDefinedEvent(
-      subtype: 7, data1: 0x0A00)
-    #expect(unrelated == nil)
+    let mediaDownEvent = try #require(
+      NSEvent.otherEvent(
+        with: .systemDefined, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, subtype: 8, data1: 0x0A00, data2: -1))
+    #expect(AppKitLocalKeyEventMonitor.recordedEvent(from: mediaDownEvent) == .systemMediaKey)
+    let mediaUpEvent = try #require(
+      NSEvent.otherEvent(
+        with: .systemDefined, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, subtype: 8, data1: 0x0B00, data2: -1))
+    #expect(AppKitLocalKeyEventMonitor.recordedEvent(from: mediaUpEvent) == nil)
+    let unrelatedEvent = try #require(
+      NSEvent.otherEvent(
+        with: .systemDefined, location: .zero, modifierFlags: [], timestamp: 0,
+        windowNumber: 0, context: nil, subtype: 7, data1: 0x0A00, data2: -1))
+    #expect(AppKitLocalKeyEventMonitor.recordedEvent(from: unrelatedEvent) == nil)
   }
 }
 
