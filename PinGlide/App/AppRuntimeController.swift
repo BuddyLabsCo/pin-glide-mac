@@ -20,6 +20,7 @@ final class AppRuntimeController {
   private(set) var sessionLockMonitor: SessionLockMonitor?
   private(set) var connectivityMonitor: ConnectivityMonitor?
   private(set) var coreRuntime: CoreRuntime?
+  private(set) var globalHotKeyController: GlobalHotKeyController?
   private var singleInstanceLock: SingleInstanceLock?
   private var activityToken: NSObjectProtocol?
   private var openMainObserver: NSObjectProtocol?
@@ -120,6 +121,8 @@ final class AppRuntimeController {
     sessionLockMonitor = sessionMonitor
     sessionMonitor.start()
 
+    installGlobalHotKeyController(sessionState: core.sessionState)
+
     let connectivity = ConnectivityMonitor(
       connectivity: core.connectivity,
       workspaceCenter: dependencies.workspaceCenter,
@@ -190,6 +193,8 @@ final class AppRuntimeController {
     mainMenuController = nil
     dependencies.environment.mainMenu = nil
     dependencies.environment.windowsMenu = nil
+    globalHotKeyController?.teardown()
+    globalHotKeyController = nil
     storedCoordinator?.settingsWindowController.broadcastTransientCleanup()
     dependencies.onTeardownHotkeysAndPanels()
     if let activityToken {
@@ -232,6 +237,8 @@ final class AppRuntimeController {
 @MainActor
 extension AppRuntimeController {
   private func makeCoordinator() -> MainRouteCoordinator {
+    let hotKeyController: any GlobalHotKeyControlling =
+      globalHotKeyController ?? makeFallbackHotKeyController()
     let generalSettings = GeneralSettingsModel(
       settingsStore: dependencies.settingsStore,
       localization: dependencies.localization,
@@ -239,6 +246,14 @@ extension AppRuntimeController {
       displayTopologyProvider: dependencies.displayTopologyProvider,
       overlayPresenter: dependencies.makeDisplayOverlayPresenter(),
       pickerPresenter: dependencies.makeDisplayPickerPresenter(),
+      shortcuts: ShortcutServices(
+        hotKeyController: hotKeyController,
+        eventMonitor: dependencies.makeLocalKeyEventMonitor(),
+        symbolicHotKeyProvider: dependencies.symbolicHotKeyProvider,
+        mainMenuShortcutProvider: dependencies.mainMenuShortcutProvider
+          ?? SystemMainMenuShortcutProvider(menuProvider: dependencies.mainMenuProvider),
+        timerScheduler: dependencies.shortcutTimerScheduler
+      ),
       notificationCenter: dependencies.appNotificationCenter
     )
     guard let core = coreRuntime else {
@@ -264,6 +279,37 @@ extension AppRuntimeController {
     )
     startupReception = nil
     return coordinator
+  }
+
+  private func installGlobalHotKeyController(sessionState: SessionStateProvider) {
+    let hotKeyController = GlobalHotKeyController(
+      settingsStore: dependencies.settingsStore,
+      registrar: dependencies.makeHotKeyRegistrar(),
+      sessionState: sessionState,
+      latestOtpProvider: { [weak self] in self?.coreRuntime?.client.latestOtp() },
+      clipboardWriter: OtpClipboardWriter(
+        sessionState: sessionState,
+        pasteboard: dependencies.makeClipboardPasteboard()
+      ),
+      secureEventInputChecker: dependencies.secureEventInputChecker
+    )
+    globalHotKeyController = hotKeyController
+    hotKeyController.restoreSavedShortcut()
+  }
+
+  private func makeFallbackHotKeyController() -> GlobalHotKeyController {
+    let sessionState = SessionStateProvider()
+    return GlobalHotKeyController(
+      settingsStore: dependencies.settingsStore,
+      registrar: dependencies.makeHotKeyRegistrar(),
+      sessionState: sessionState,
+      latestOtpProvider: { nil },
+      clipboardWriter: OtpClipboardWriter(
+        sessionState: sessionState,
+        pasteboard: dependencies.makeClipboardPasteboard()
+      ),
+      secureEventInputChecker: dependencies.secureEventInputChecker
+    )
   }
 
   private func reopenRoute(

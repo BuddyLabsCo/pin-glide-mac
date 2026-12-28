@@ -35,6 +35,18 @@ struct AppRuntimeDependencies {
   var makeDisplayPickerPresenter: @MainActor () -> any DisplayPickerPresenting = {
     DisplayPickerPanelController()
   }
+  var makeHotKeyRegistrar: @MainActor () -> any HotKeyRegistering = { CarbonHotKeyRegistrar() }
+  var makeLocalKeyEventMonitor: @MainActor () -> any LocalKeyEventMonitoring = {
+    AppKitLocalKeyEventMonitor()
+  }
+  var symbolicHotKeyProvider: any SymbolicHotKeyProviding = SystemSymbolicHotKeyProvider()
+  var mainMenuShortcutProvider: (any MainMenuShortcutProviding)?
+  var mainMenuProvider: @MainActor () -> NSMenu? = { NSApp.mainMenu }
+  var secureEventInputChecker: any SecureEventInputChecking = SystemSecureEventInputChecker()
+  var makeClipboardPasteboard: @MainActor () -> any ClipboardPasteboard = {
+    SystemClipboardPasteboard()
+  }
+  var shortcutTimerScheduler: any RetryScheduling = TaskRetryScheduler()
   var appNotificationCenter: NotificationCenter = .default
   var onClosePopupsForLock: @MainActor () -> Void = {}
   var onTeardownHotkeysAndPanels: @MainActor () -> Void = {}

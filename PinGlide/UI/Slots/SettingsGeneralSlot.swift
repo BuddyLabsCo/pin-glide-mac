@@ -23,7 +23,15 @@ private struct GeneralSettingsContent: View {
   var body: some View {
     VStack(spacing: 12) {
       languageLoginCard
-      shortcutCard
+      SettingsShortcutCard(
+        recorder: model.shortcutRecorder,
+        onBeforeRecording: {
+          if durationFocused {
+            durationFocused = false
+          }
+          model.commitPopupDuration()
+        }
+      )
       displayDurationCard
     }
     .padding(.horizontal, 18)
@@ -120,42 +128,6 @@ private struct GeneralSettingsContent: View {
     )
   }
 
-  private var shortcutCard: some View {
-    SettingsSectionCard {
-      SettingsRow(showsDivider: false) {
-        SettingsRowMain {
-          Text(localization.localized("settings.shortcut.label"))
-        } control: {
-          HStack(spacing: 7) {
-            Text(shortcutDisplayText)
-              .font(.system(size: 13, weight: model.shortcut == nil ? .regular : .semibold))
-              .foregroundStyle(
-                model.shortcut == nil
-                  ? PinGlideColor.textTertiary : PinGlideColor.textPrimary
-              )
-              .frame(minWidth: 96, minHeight: 28)
-              .padding(.horizontal, 10)
-              .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                  .fill(PinGlideColor.inputBackground)
-              )
-              .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                  .stroke(PinGlideColor.inputBorder, lineWidth: 1)
-              )
-            // Read-only until shortcut management lands.
-            PinGlideButton(
-              title: localization.localized("settings.shortcut.clear"),
-              kind: .smallSecondary
-            ) {}
-            .disabled(true)
-            .opacity(0.48)
-          }
-        }
-      }
-    }
-  }
-
   private var displayDurationCard: some View {
     SettingsSectionCard {
       SettingsRow {
@@ -236,12 +208,5 @@ private struct GeneralSettingsContent: View {
         }
       }
     }
-  }
-
-  private var shortcutDisplayText: String {
-    if let shortcut = model.shortcut {
-      return shortcut.canonicalLabel
-    }
-    return localization.localized("settings.shortcut.unassigned")
   }
 }

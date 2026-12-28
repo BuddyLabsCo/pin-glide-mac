@@ -1395,6 +1395,23 @@
         }
       }
     },
+    "shortcut.error.macos_declined": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS declined this combination (-9868). Previous shortcut unchanged."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统暂时拒绝注册此组合（-9868），原有快捷键保持不变。"
+          }
+        }
+      }
+    },
     "shortcut.warning.common": {
       "extractionState": "manual",
       "localizations": {

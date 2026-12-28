@@ -21,7 +21,7 @@ public final class GeneralSettingsModel {
   public var popupDurationDraft: String
   public var popupDurationErrorKey: String?
 
-  public private(set) var shortcut: ShortcutChord?
+  @ObservationIgnored let shortcutRecorder: ShortcutRecorderModel
 
   @ObservationIgnored private let settingsStore: HostSettingsStore
   @ObservationIgnored private let localization: LocalizationController
@@ -42,6 +42,7 @@ public final class GeneralSettingsModel {
     },
     overlayPresenter: any DisplayOverlayPresenting = DisplayOverlayController(),
     pickerPresenter: any DisplayPickerPresenting = DisplayPickerPanelController(),
+    shortcuts: ShortcutServices,
     notificationCenter: NotificationCenter = .default
   ) {
     self.settingsStore = settingsStore
@@ -59,7 +60,7 @@ public final class GeneralSettingsModel {
     confirmedPopupDisplay = loaded.effectivePopupDisplay
     confirmedPopupDuration = loaded.popupDurationSeconds
     popupDurationDraft = loaded.popupDurationSeconds
-    shortcut = loaded.shortcut
+    shortcutRecorder = ShortcutRecorderModel(services: shortcuts)
 
     screenObserver = MainActorNotificationObserver.observe(
       center: notificationCenter,
@@ -86,6 +87,10 @@ public final class GeneralSettingsModel {
     }
   }
 
+  public var shortcut: ShortcutChord? {
+    shortcutRecorder.savedShortcut
+  }
+
   public var isLaunchAtLoginOn: Bool {
     loginItemStatus == .enabled
   }
@@ -104,6 +109,7 @@ public final class GeneralSettingsModel {
     popupDurationDraft = confirmedPopupDuration
     topology = displayTopologyProvider()
     dismissDisplayPicker()
+    shortcutRecorder.refreshExternalState()
   }
 
   public func selectLanguage(_ newLanguage: HostLanguage) {
@@ -207,6 +213,7 @@ public final class GeneralSettingsModel {
 
   public func handleTransientCleanup() {
     dismissDisplayPicker()
+    shortcutRecorder.cancelInteraction()
     commitPopupDuration()
   }
 

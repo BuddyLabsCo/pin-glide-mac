@@ -35,6 +35,7 @@ private final class PresentationFixture {
       displayTopologyProvider: { makeTestTopology(count: 2) },
       overlayPresenter: SpyDisplayOverlayPresenter(),
       pickerPresenter: SpyDisplayPickerPresenter(),
+      shortcuts: makeDefaultShortcutServices(store: store),
       notificationCenter: NotificationCenter()
     )
   }
@@ -110,6 +111,7 @@ struct SettingsWindowPresentationTests {
       displayTopologyProvider: { makeTestTopology(count: 2) },
       overlayPresenter: overlay,
       pickerPresenter: picker,
+      shortcuts: makeDefaultShortcutServices(store: fixtures.store),
       notificationCenter: NotificationCenter()
     )
     let controller = SettingsWindowController(

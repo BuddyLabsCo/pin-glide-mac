@@ -315,6 +315,11 @@ let localizationCatalogEntriesPart2: [LocalizedCopyEntry] = [
     zhHans: "此快捷键已被 macOS 系统占用，原有快捷键保持不变。",
   ),
   LocalizedCopyEntry(
+    key: "shortcut.error.macos_declined",
+    en: "macOS declined this combination (-9868). Previous shortcut unchanged.",
+    zhHans: "系统暂时拒绝注册此组合（-9868），原有快捷键保持不变。",
+  ),
+  LocalizedCopyEntry(
     key: "shortcut.hint.modifiers_only",
     en: "Press a modifier with a key. No response may mean it is already used by macOS "
       + "or another app.",

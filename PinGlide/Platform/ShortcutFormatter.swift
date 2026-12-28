@@ -129,6 +129,28 @@ public enum ShortcutFormatter {
     modifierSymbols(chord.modifiers) + keyGlyph(forKeyCode: chord.keyCode)
   }
 
+  /// Lowercased menu key equivalent for a hardware key code under the ASCII layout.
+  @MainActor
+  public static func keyEquivalent(forKeyCode keyCode: UInt32) -> String? {
+    if let special = menuKeyEquivalents[keyCode] {
+      return special
+    }
+    return translateWithCurrentLayout(keyCode: keyCode)?.lowercased()
+  }
+
+  private static let menuKeyEquivalents: [UInt32: String] = [
+    UInt32(kVK_Return): "\r",
+    UInt32(kVK_Tab): "\t",
+    UInt32(kVK_Space): " ",
+    UInt32(kVK_Delete): "\u{8}",
+    UInt32(kVK_Escape): "\u{1b}",
+    UInt32(kVK_ForwardDelete): "\u{7f}",
+    UInt32(kVK_LeftArrow): "\u{F702}",
+    UInt32(kVK_RightArrow): "\u{F703}",
+    UInt32(kVK_DownArrow): "\u{F701}",
+    UInt32(kVK_UpArrow): "\u{F700}",
+  ]
+
   @MainActor
   private static func translateWithCurrentLayout(keyCode: UInt32) -> String? {
     guard let virtualKeyCode = UInt16(exactly: keyCode) else { return nil }
