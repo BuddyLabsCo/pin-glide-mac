@@ -48,7 +48,7 @@ final class ShortcutRecorderModel {
   @ObservationIgnored private var hadModifiers = false
   @ObservationIgnored private var sawKeyDownSinceModifiers = false
   @ObservationIgnored private var sawKeyUpSinceModifiers = false
-  @ObservationIgnored private var heuristicToken: UUID?
+  @ObservationIgnored nonisolated(unsafe) private var heuristicToken: UUID?
 
   init(services: ShortcutServices) {
     hotKeyController = services.hotKeyController
@@ -62,6 +62,12 @@ final class ShortcutRecorderModel {
     savedShortcut = services.hotKeyController.savedShortcut
   }
 
+  deinit {
+    if let heuristicToken {
+      timerScheduler.cancel(heuristicToken)
+    }
+  }
+
   func toggleRecording() {
     if isRecording {
       cancelRecording()
@@ -73,11 +79,17 @@ final class ShortcutRecorderModel {
   func cancelRecording() {
     guard isRecording else { return }
     disarm(resumeHotKey: true)
+    restoreIdleFeedback()
   }
 
   func cancelInteraction() {
+    let hadPendingCommon = pendingCommonChord != nil
     pendingCommonChord = nil
-    cancelRecording()
+    if isRecording {
+      cancelRecording()
+    } else if hadPendingCommon {
+      restoreIdleFeedback()
+    }
   }
 
   func refreshExternalState() {
@@ -97,29 +109,20 @@ final class ShortcutRecorderModel {
 
   func cancelCommon() {
     pendingCommonChord = nil
-    if let conflict = hotKeyController.startupConflict {
-      feedback = .error(conflict.localizedErrorKey)
-    } else {
-      feedback = nil
-    }
+    restoreIdleFeedback()
   }
 
   func clear() {
     if isRecording {
-      disarm(resumeHotKey: true)
+      cancelRecording()
     }
     pendingCommonChord = nil
     cancelHeuristicTimer()
-    switch hotKeyController.clearShortcut() {
-    case nil:
-      savedShortcut = nil
+    if let failure = hotKeyController.clearShortcut() {
+      recordFailure(failure)
+    } else {
+      savedShortcut = hotKeyController.savedShortcut
       feedback = nil
-    case .registrationFailed(let error):
-      savedShortcut = hotKeyController.savedShortcut
-      feedback = .error(error.localizedErrorKey)
-    case .saveFailed:
-      savedShortcut = hotKeyController.savedShortcut
-      feedback = .error("settings.error.save_failed")
     }
   }
 
@@ -178,8 +181,8 @@ extension ShortcutRecorderModel {
   private func handleFlagsChanged(_ modifiers: ShortcutModifiers) {
     heldModifiers = modifiers
     if !modifiers.isEmpty {
-      cancelHeuristicTimer()
       if !hadModifiers {
+        cancelHeuristicTimer()
         hadModifiers = true
         sawKeyDownSinceModifiers = false
         sawKeyUpSinceModifiers = false
@@ -256,16 +259,27 @@ extension ShortcutRecorderModel {
 
   private func commit(_ chord: ShortcutChord) {
     pendingCommonChord = nil
-    switch hotKeyController.applyShortcut(chord) {
-    case nil:
+    if let failure = hotKeyController.applyShortcut(chord) {
+      recordFailure(failure)
+    } else {
       savedShortcut = hotKeyController.savedShortcut
       feedback = nil
+    }
+  }
+
+  private func recordFailure(_ failure: ShortcutCommitError) {
+    savedShortcut = hotKeyController.savedShortcut
+    switch failure {
     case .registrationFailed(let error):
-      savedShortcut = hotKeyController.savedShortcut
       feedback = .error(error.localizedErrorKey)
     case .saveFailed:
-      savedShortcut = hotKeyController.savedShortcut
       feedback = .error("settings.error.save_failed")
+    case .terminated:
+      break
     }
+  }
+
+  private func restoreIdleFeedback() {
+    feedback = hotKeyController.startupConflict.map { .error($0.localizedErrorKey) }
   }
 }

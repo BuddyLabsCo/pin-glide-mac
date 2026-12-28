@@ -2,7 +2,6 @@ import AppKit
 import Carbon
 import Foundation
 import Testing
-import os
 
 @testable import PinGlide
 
@@ -12,7 +11,6 @@ private final class LatestOtpBox {
 
 private final class EpochFlipOtpHandle: LatestOtpHandle, @unchecked Sendable {
   private let session: SessionStateProvider
-  private let lock = OSAllocatedUnfairLock(initialState: false)
 
   init(session: SessionStateProvider) {
     self.session = session
@@ -97,7 +95,8 @@ struct GlobalHotKeyControllerTests {
       (HotKeyRegistrationError.conflict, "shortcut.error.system_conflict"),
       (.macosDeclined, "shortcut.error.macos_declined"),
     ] {
-      let failing = try GlobalHotKeyHarness(settings: HostSettings(shortcut: saved))
+      let failing = try GlobalHotKeyHarness(
+        settings: HostSettings(shortcut: saved), restore: false)
       defer { failing.cleanup() }
       failing.registrar.failureProvider = { _ in error }
       failing.controller.restoreSavedShortcut()
@@ -272,6 +271,25 @@ struct GlobalHotKeyControllerTests {
     harness.controller.teardown()
     #expect(harness.registrar.teardownCount == 1)
     #expect(harness.clipboard.writeCalls == 0)
+  }
+
+  @Test("terminated controller rejects mutating APIs without registering or saving")
+  func terminatedGuards() throws {
+    let optionCommand = ShortcutModifiers(
+      control: false, option: true, shift: false, command: true)
+    let saved = ShortcutChord(keyCode: UInt32(kVK_ANSI_V), modifiers: optionCommand)
+    let harness = try GlobalHotKeyHarness(settings: HostSettings(shortcut: saved))
+    defer { harness.cleanup() }
+    #expect(harness.controller.isRegistered)
+    harness.controller.teardown()
+    harness.registrar.resetEvents()
+
+    harness.controller.restoreSavedShortcut()
+    #expect(harness.controller.applyShortcut(harness.newChord) == .terminated)
+    #expect(harness.controller.clearShortcut() == .terminated)
+    #expect(harness.registrar.events.isEmpty)
+    #expect(harness.controller.savedShortcut == saved)
+    #expect(harness.store.load().settings.shortcut == saved)
   }
 
   @Test("clear resolves startup conflict and removes persisted chord")

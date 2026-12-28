@@ -26,6 +26,7 @@ private struct GeneralSettingsContent: View {
       SettingsShortcutCard(
         recorder: model.shortcutRecorder,
         onBeforeRecording: {
+          model.dismissDisplayPicker()
           if durationFocused {
             durationFocused = false
           }
@@ -41,6 +42,8 @@ private struct GeneralSettingsContent: View {
     .onChange(of: durationFocused) { wasFocused, isFocused in
       if wasFocused && !isFocused {
         model.commitPopupDuration()
+      } else if isFocused {
+        model.shortcutRecorder.cancelRecording()
       }
     }
     .onDisappear {

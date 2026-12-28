@@ -30,9 +30,14 @@ enum SymbolicHotKeyParser {
       return nil
     }
     guard rawCode >= 0, rawCode <= Int(UInt16.max), rawCode != 0xFFFF else { return nil }
+    let keyCode = UInt32(rawCode)
+    let hasFunctionFlag = rawModifiers & 0x20000 != 0
+    if hasFunctionFlag, !ShortcutValidator.inherentFunctionKeyCodes.contains(keyCode) {
+      return nil
+    }
     let modifiers = ShortcutModifiers(carbonFlags: UInt32(rawModifiers & 0xFFFF))
     guard !modifiers.isEmpty else { return nil }
-    return ShortcutChord(keyCode: UInt32(rawCode), modifiers: modifiers)
+    return ShortcutChord(keyCode: keyCode, modifiers: modifiers)
   }
 
   private static func integerValue(_ value: Any?) -> Int? {
@@ -89,10 +94,13 @@ final class SystemMainMenuShortcutProvider: MainMenuShortcutProviding {
 
   static func bindings(in menu: NSMenu?) -> Set<MenuShortcutBinding> {
     guard let menu else { return [] }
-    menu.update()
     var result: Set<MenuShortcutBinding> = []
     for item in menu.items {
-      if !item.isSeparatorItem, item.isEnabled, !item.isHidden, !item.keyEquivalent.isEmpty {
+      let isTextAction =
+        item.action.map {
+          textEditingActions.contains(NSStringFromSelector($0))
+        } ?? false
+      if !item.isSeparatorItem, !item.isHidden, !item.keyEquivalent.isEmpty, !isTextAction {
         result.insert(
           MenuShortcutBinding(
             keyEquivalent: item.keyEquivalent,
@@ -106,6 +114,12 @@ final class SystemMainMenuShortcutProvider: MainMenuShortcutProviding {
     }
     return result
   }
+
+  /// Standard Edit text actions fall through to curated common-shortcut confirmation.
+  private static let textEditingActions: Set<String> = [
+    "undo:", "redo:", "cut:", "copy:", "paste:", "pasteAndMatchStyle:", "delete:",
+    "selectAll:",
+  ]
 }
 
 enum RecordedKeyEvent: Equatable, Sendable {
@@ -139,6 +153,12 @@ final class AppKitLocalKeyEventMonitor: LocalKeyEventMonitoring {
     }
   }
 
+  deinit {
+    if let monitor {
+      NSEvent.removeMonitor(monitor)
+    }
+  }
+
   func stop() {
     if let monitor {
       NSEvent.removeMonitor(monitor)
@@ -153,27 +173,51 @@ final class AppKitLocalKeyEventMonitor: LocalKeyEventMonitoring {
 
   private static func recordedEvent(from event: NSEvent) -> RecordedKeyEvent? {
     switch event.type {
-    case .keyDown:
-      return .keyDown(
-        keyCode: UInt32(event.keyCode),
-        modifiers: ShortcutModifiers(nsFlags: event.modifierFlags),
-        hasFunctionFlag: event.modifierFlags.contains(.function),
+    case .keyDown, .keyUp, .flagsChanged:
+      return keyEvent(
+        type: event.type,
+        keyCode: event.keyCode,
+        modifierFlags: event.modifierFlags,
         isRepeat: event.isARepeat
       )
-    case .keyUp:
-      return .keyUp(
-        keyCode: UInt32(event.keyCode),
-        modifiers: ShortcutModifiers(nsFlags: event.modifierFlags)
-      )
-    case .flagsChanged:
-      return .flagsChanged(
-        modifiers: ShortcutModifiers(nsFlags: event.modifierFlags),
-        hasFunctionFlag: event.modifierFlags.contains(.function)
-      )
     case .systemDefined:
-      return .systemMediaKey
+      return systemDefinedEvent(subtype: event.subtype.rawValue, data1: event.data1)
     default:
       return nil
     }
+  }
+
+  static func keyEvent(
+    type: NSEvent.EventType,
+    keyCode: UInt16,
+    modifierFlags: NSEvent.ModifierFlags,
+    isRepeat: Bool
+  ) -> RecordedKeyEvent? {
+    switch type {
+    case .keyDown:
+      return .keyDown(
+        keyCode: UInt32(keyCode),
+        modifiers: ShortcutModifiers(nsFlags: modifierFlags),
+        hasFunctionFlag: modifierFlags.contains(.function),
+        isRepeat: isRepeat
+      )
+    case .keyUp:
+      return .keyUp(
+        keyCode: UInt32(keyCode),
+        modifiers: ShortcutModifiers(nsFlags: modifierFlags)
+      )
+    case .flagsChanged:
+      return .flagsChanged(
+        modifiers: ShortcutModifiers(nsFlags: modifierFlags),
+        hasFunctionFlag: modifierFlags.contains(.function)
+      )
+    default:
+      return nil
+    }
+  }
+
+  static func systemDefinedEvent(subtype: Int16, data1: Int) -> RecordedKeyEvent? {
+    guard subtype == 8, (data1 & 0xFF00) >> 8 == 0x0A else { return nil }
+    return .systemMediaKey
   }
 }

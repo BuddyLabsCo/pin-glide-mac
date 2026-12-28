@@ -3,6 +3,7 @@ import Foundation
 enum ShortcutCommitError: Error, Equatable, Sendable {
   case registrationFailed(HotKeyRegistrationError)
   case saveFailed
+  case terminated
 }
 
 @MainActor
@@ -58,6 +59,7 @@ final class GlobalHotKeyController: GlobalHotKeyControlling {
   }
 
   func restoreSavedShortcut() {
+    guard !isTerminated else { return }
     savedShortcut = settingsStore.load().settings.shortcut
     startupConflict = nil
     if let activeToken {
@@ -83,6 +85,7 @@ final class GlobalHotKeyController: GlobalHotKeyControlling {
   }
 
   func applyShortcut(_ chord: ShortcutChord) -> ShortcutCommitError? {
+    guard !isTerminated else { return .terminated }
     if chord == savedShortcut, startupConflict == nil {
       isPausedForRecording = false
       if activeToken != nil { return nil }
@@ -127,6 +130,7 @@ final class GlobalHotKeyController: GlobalHotKeyControlling {
   }
 
   func clearShortcut() -> ShortcutCommitError? {
+    guard !isTerminated else { return .terminated }
     do {
       try settingsStore.update { $0.shortcut = nil }
     } catch {

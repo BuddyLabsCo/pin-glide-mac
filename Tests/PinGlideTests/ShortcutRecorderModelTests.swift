@@ -1,7 +1,6 @@
 import AppKit
 import Carbon
 import Foundation
-import SwiftUI
 import Testing
 
 @testable import PinGlide
@@ -80,20 +79,21 @@ private final class RecorderHarness {
   }
 
   func press(
-    _ keyCode: Int, _ modifiers: ShortcutModifiers, hasFunctionFlag: Bool = false
+    _ keyCode: Int, _ modifiers: ShortcutModifiers, hasFunctionFlag: Bool = false,
+    isRepeat: Bool = false
   ) -> Bool {
-    model.handle(
+    monitor.emit(
       .keyDown(
         keyCode: UInt32(keyCode), modifiers: modifiers, hasFunctionFlag: hasFunctionFlag,
-        isRepeat: false))
+        isRepeat: isRepeat))
   }
 
   func release(_ keyCode: Int, _ modifiers: ShortcutModifiers) -> Bool {
-    model.handle(.keyUp(keyCode: UInt32(keyCode), modifiers: modifiers))
+    monitor.emit(.keyUp(keyCode: UInt32(keyCode), modifiers: modifiers))
   }
 
   func flags(_ modifiers: ShortcutModifiers) -> Bool {
-    model.handle(.flagsChanged(modifiers: modifiers, hasFunctionFlag: false))
+    monitor.emit(.flagsChanged(modifiers: modifiers, hasFunctionFlag: false))
   }
 
   func corruptSettingsFile() throws {
@@ -314,6 +314,118 @@ struct ShortcutRecorderModelTests {
     #expect(harness.controller.applyShortcut(saved) == nil)
     harness.model.refreshExternalState()
     #expect(harness.model.feedback == nil)
+  }
+
+  @Test("tier 1 survives sequential multi-modifier release and still warns")
+  func tier1MultiModifierRelease() throws {
+    let harness = try RecorderHarness(savedShortcut: nil)
+    defer { harness.cleanup() }
+    harness.arm()
+    #expect(!harness.flags(harness.optionCommand))
+    #expect(harness.release(kVK_ANSI_V, harness.optionCommand))
+    #expect(harness.scheduler.entries.count == 1)
+    #expect(!harness.flags(harness.command))
+    #expect(harness.scheduler.entries.count == 1)
+    #expect(harness.scheduler.cancelledTokens.isEmpty)
+    #expect(!harness.flags(.none))
+    #expect(harness.scheduler.entries.count == 1)
+    harness.scheduler.runNext()
+    #expect(harness.model.feedback == .error("shortcut.hint.orphaned_keyup"))
+    #expect(harness.model.isRecording)
+  }
+
+  @Test("tier 2 timer cancels when a valid chord keyDown arrives within 500 ms")
+  func tier2CancelledByValidChord() throws {
+    let harness = try RecorderHarness(savedShortcut: nil)
+    defer { harness.cleanup() }
+    harness.arm()
+    #expect(!harness.flags(harness.command))
+    #expect(!harness.flags(.none))
+    #expect(harness.scheduler.entries.count == 1)
+    #expect(harness.press(kVK_ANSI_K, harness.optionCommand))
+    #expect(harness.scheduler.entries.isEmpty)
+    #expect(!harness.scheduler.cancelledTokens.isEmpty)
+    #expect(harness.model.feedback == nil)
+    #expect(!harness.model.isRecording)
+    #expect(harness.model.savedShortcut == harness.newChord)
+    #expect(harness.registrar.registeredChords == [harness.newChord])
+  }
+}
+
+@Suite("Shortcut recorder cancellation and clear")
+@MainActor
+struct ShortcutRecorderCancellationTests {
+  @Test("cancel recording clears recording hints and restores startup conflict")
+  func cancelRestoresIdleFeedback() throws {
+    let harness = try RecorderHarness(savedShortcut: nil)
+    defer { harness.cleanup() }
+    #expect(harness.controller.applyShortcut(harness.oldChord) == nil)
+    harness.model.refreshExternalState()
+    harness.arm()
+    #expect(harness.press(kVK_ANSI_A, .none))
+    #expect(harness.model.feedback == .info("shortcut.hint.modifiers_only"))
+    #expect(harness.press(kVK_Escape, .none))
+    #expect(!harness.model.isRecording)
+    #expect(harness.model.feedback == nil)
+    #expect(harness.registrar.registeredChords == [harness.oldChord])
+
+    let optionCommand = ShortcutModifiers(
+      control: false, option: true, shift: false, command: true)
+    let saved = ShortcutChord(keyCode: UInt32(kVK_ANSI_V), modifiers: optionCommand)
+    let conflict = try RecorderHarness(
+      savedShortcut: saved,
+      failureProvider: { chord in chord == saved ? .conflict : nil }
+    )
+    defer { conflict.cleanup() }
+    conflict.model.refreshExternalState()
+    #expect(conflict.model.feedback == .error("shortcut.error.system_conflict"))
+    conflict.arm()
+    #expect(conflict.model.feedback == nil)
+    conflict.model.toggleRecording()
+    #expect(conflict.model.feedback == .error("shortcut.error.system_conflict"))
+    #expect(!conflict.model.isRecording)
+  }
+
+  @Test("resume failure on cancel surfaces registration conflict")
+  func resumeFailureSurfacesConflict() throws {
+    let harness = try RecorderHarness(savedShortcut: nil)
+    defer { harness.cleanup() }
+    #expect(harness.controller.applyShortcut(harness.oldChord) == nil)
+    harness.arm()
+    harness.registrar.failureProvider = { chord in
+      chord == harness.oldChord ? .conflict : nil
+    }
+    harness.model.cancelRecording()
+    #expect(!harness.model.isRecording)
+    #expect(harness.model.feedback == .error("shortcut.error.system_conflict"))
+    #expect(harness.controller.startupConflict == .conflict)
+    #expect(!harness.controller.isRegistered)
+    #expect(harness.store.load().settings.shortcut == harness.oldChord)
+  }
+
+  @Test("repeat keys, system media key, and clear while recording behave consistently")
+  func repeatMediaKeyAndClearWhileRecording() throws {
+    let harness = try RecorderHarness(savedShortcut: nil)
+    defer { harness.cleanup() }
+    #expect(harness.controller.applyShortcut(harness.oldChord) == nil)
+    harness.model.refreshExternalState()
+    harness.arm()
+    #expect(!harness.flags(harness.optionCommand))
+    #expect(harness.press(kVK_ANSI_K, harness.optionCommand, isRepeat: true))
+    #expect(harness.model.isRecording)
+    #expect(harness.model.savedShortcut == harness.oldChord)
+    #expect(harness.scheduler.entries.isEmpty)
+    #expect(harness.monitor.emit(.systemMediaKey))
+    #expect(harness.model.feedback == .info("shortcut.hint.modifiers_only"))
+    #expect(harness.model.isRecording)
+
+    harness.model.clear()
+    #expect(!harness.model.isRecording)
+    #expect(!harness.monitor.isRunning)
+    #expect(harness.model.savedShortcut == nil)
+    #expect(harness.model.feedback == nil)
+    #expect(harness.store.load().settings.shortcut == nil)
+    #expect(!harness.controller.isRegistered)
   }
 
   @Test("clear reflects save failure without dropping the active shortcut")

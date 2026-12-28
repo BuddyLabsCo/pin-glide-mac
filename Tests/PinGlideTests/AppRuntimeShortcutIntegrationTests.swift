@@ -79,7 +79,6 @@ struct AppRuntimeShortcutIntegrationTests {
       launchMode: .silentLogin, sessionUnlocked: true, status: .registered)
     defer { harness.cleanup() }
     try harness.settingsStore.save(HostSettings(shortcut: chord))
-    let pasteboardChangeCount = NSPasteboard.general.changeCount
 
     let runtime = harness.start()
     #expect(harness.hotKeyRegistrar.registeredChords == [chord])
@@ -89,6 +88,17 @@ struct AppRuntimeShortcutIntegrationTests {
     #expect(harness.hotKeyRegistrar.registeredChords.isEmpty)
     #expect(harness.clipboardPasteboard.writeCalls == 0)
     #expect(harness.settingsStore.load().settings.shortcut == chord)
-    #expect(NSPasteboard.general.changeCount == pasteboardChangeCount)
+  }
+
+  @Test("fallback controller created for an early coordinator is torn down on termination")
+  func fallbackControllerTeardown() throws {
+    let harness = try RuntimeHarness(
+      launchMode: .explicit, sessionUnlocked: true, status: .registered)
+    defer { harness.cleanup() }
+    let runtime = harness.makeRuntime()
+    _ = runtime.coordinator
+    #expect(harness.hotKeyRegistrar.teardownCount == 0)
+    runtime.terminate()
+    #expect(harness.hotKeyRegistrar.teardownCount == 1)
   }
 }

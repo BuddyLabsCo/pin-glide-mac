@@ -95,9 +95,35 @@ final class CarbonHotKeyRegistrar: HotKeyRegistering {
   nonisolated static let signature: OSType = 0x5047_484B
 
   var onHotKeyPressed: (@MainActor (HotKeyRegistrationToken) -> Void)?
-  private var eventHandler: EventHandlerRef?
-  private var registrations: [UInt32: EventHotKeyRef] = [:]
+  nonisolated(unsafe) private var eventHandler: EventHandlerRef?
+  nonisolated(unsafe) private var registrations: [UInt32: EventHotKeyRef] = [:]
   private var nextID: UInt32 = 1
+
+  private struct PendingCleanup: @unchecked Sendable {
+    let hotKeys: [EventHotKeyRef]
+    let handler: EventHandlerRef?
+
+    func run() {
+      for ref in hotKeys {
+        _ = UnregisterEventHotKey(ref)
+      }
+      if let handler {
+        _ = RemoveEventHandler(handler)
+      }
+    }
+  }
+
+  deinit {
+    let cleanup = PendingCleanup(
+      hotKeys: Array(registrations.values), handler: eventHandler)
+    if Thread.isMainThread {
+      cleanup.run()
+    } else {
+      DispatchQueue.main.async {
+        cleanup.run()
+      }
+    }
+  }
 
   func register(_ chord: ShortcutChord) -> HotKeyRegistrationResult {
     guard installHandlerIfNeeded() else {

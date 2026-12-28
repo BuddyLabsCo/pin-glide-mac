@@ -99,9 +99,7 @@ extension ShortcutValidator {
       kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_N, kVK_ANSI_P, kVK_ANSI_S, kVK_ANSI_T,
       kVK_ANSI_W, kVK_ANSI_Z,
     ]
-    let optionCommandKeys: [Int] = [
-      kVK_ANSI_D, kVK_Escape, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_W,
-    ]
+    let optionCommandKeys: [Int] = [kVK_ANSI_D, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_W]
     let controlCommandKeys: [Int] = [kVK_ANSI_F, kVK_ANSI_Q, kVK_Space]
 
     var chords: Set<ShortcutChord> = []
@@ -134,18 +132,18 @@ extension ShortcutValidator {
     UInt32(kVK_VolumeDown), UInt32(kVK_Mute),
   ]
 
-  private static let functionKeyCodes: Set<UInt32> = [
+  nonisolated private static let functionKeyCodes: Set<UInt32> = [
     UInt32(kVK_F1), UInt32(kVK_F2), UInt32(kVK_F3), UInt32(kVK_F4), UInt32(kVK_F5),
     UInt32(kVK_F6), UInt32(kVK_F7), UInt32(kVK_F8), UInt32(kVK_F9), UInt32(kVK_F10),
     UInt32(kVK_F11), UInt32(kVK_F12), UInt32(kVK_F13), UInt32(kVK_F14), UInt32(kVK_F15),
     UInt32(kVK_F16), UInt32(kVK_F17), UInt32(kVK_F18), UInt32(kVK_F19), UInt32(kVK_F20),
   ]
 
-  private static let shiftOnlyAllowedKeyCodes: Set<UInt32> = functionKeyCodes.union([
+  nonisolated private static let shiftOnlyAllowedKeyCodes: Set<UInt32> = functionKeyCodes.union([
     UInt32(kVK_Home), UInt32(kVK_End), UInt32(kVK_PageUp), UInt32(kVK_PageDown),
   ])
 
-  private static let inherentFunctionKeyCodes: Set<UInt32> = shiftOnlyAllowedKeyCodes.union([
+  nonisolated static let inherentFunctionKeyCodes: Set<UInt32> = shiftOnlyAllowedKeyCodes.union([
     UInt32(kVK_LeftArrow), UInt32(kVK_RightArrow), UInt32(kVK_UpArrow), UInt32(kVK_DownArrow),
     UInt32(kVK_ForwardDelete), UInt32(kVK_Help),
   ])

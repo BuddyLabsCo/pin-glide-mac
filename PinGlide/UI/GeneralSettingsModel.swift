@@ -160,6 +160,7 @@ public final class GeneralSettingsModel {
       dismissDisplayPicker()
       return
     }
+    shortcutRecorder.cancelRecording()
     topology = displayTopologyProvider()
     guard topology.activeCount > 0 else { return }
     let options = topology.displays.map { entry in

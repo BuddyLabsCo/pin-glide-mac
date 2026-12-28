@@ -198,26 +198,39 @@ struct ShortcutValidatorTests {
     #expect(harness.validate(kVK_ANSI_V, optionCommand) == .valid(optionCommandV))
   }
 
-  @Test("system menu provider collects only enabled menu items with key equivalents")
+  @Test("system menu provider includes all app items and excludes standard text actions")
   func systemMenuProvider() {
     let main = NSMenu()
     main.autoenablesItems = false
     let rootItem = NSMenuItem()
     let submenu = NSMenu()
     submenu.autoenablesItems = false
-    let enabled = NSMenuItem(title: "Quit", action: nil, keyEquivalent: "q")
-    enabled.keyEquivalentModifierMask = [.command]
-    enabled.isEnabled = true
-    let disabled = NSMenuItem(title: "Copy", action: nil, keyEquivalent: "c")
-    disabled.keyEquivalentModifierMask = [.command]
-    disabled.isEnabled = false
-    let uppercase = NSMenuItem(title: "Redo", action: nil, keyEquivalent: "Z")
+    let custom = NSMenuItem(
+      title: "Quit", action: Selector(("customQuit:")), keyEquivalent: "q")
+    custom.keyEquivalentModifierMask = [.command]
+    custom.isEnabled = false
+    let copy = NSMenuItem(
+      title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    copy.keyEquivalentModifierMask = [.command]
+    copy.isEnabled = true
+    let undo = NSMenuItem(
+      title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    undo.keyEquivalentModifierMask = [.command]
+    undo.isEnabled = true
+    let uppercase = NSMenuItem(
+      title: "Redo", action: Selector(("customRedo:")), keyEquivalent: "Z")
     uppercase.keyEquivalentModifierMask = [.command]
     uppercase.isEnabled = true
+    let hidden = NSMenuItem(
+      title: "Hidden", action: Selector(("customHidden:")), keyEquivalent: "h")
+    hidden.keyEquivalentModifierMask = [.command]
+    hidden.isHidden = true
     let separator = NSMenuItem.separator()
-    submenu.addItem(enabled)
-    submenu.addItem(disabled)
+    submenu.addItem(custom)
+    submenu.addItem(copy)
+    submenu.addItem(undo)
     submenu.addItem(uppercase)
+    submenu.addItem(hidden)
     submenu.addItem(separator)
     rootItem.submenu = submenu
     main.addItem(rootItem)
@@ -228,6 +241,7 @@ struct ShortcutValidatorTests {
     #expect(bindings.contains(MenuShortcutBinding(keyEquivalent: "q", modifiers: command)))
     #expect(bindings.contains(MenuShortcutBinding(keyEquivalent: "z", modifiers: shiftCommand)))
     #expect(!bindings.contains(MenuShortcutBinding(keyEquivalent: "c", modifiers: command)))
+    #expect(!bindings.contains(MenuShortcutBinding(keyEquivalent: "h", modifiers: command)))
     #expect(bindings.count == 2)
   }
 
@@ -251,6 +265,16 @@ struct ShortcutValidatorTests {
       ],
       [
         "kHISymbolicHotKeyEnabled": true,
+        "kHISymbolicHotKeyCode": kVK_ANSI_F,
+        "kHISymbolicHotKeyModifiers": Int(cmdKey | controlKey) | 0x20000,
+      ],
+      [
+        "kHISymbolicHotKeyEnabled": true,
+        "kHISymbolicHotKeyCode": kVK_ANSI_Backslash,
+        "kHISymbolicHotKeyModifiers": Int(cmdKey) | 0x20000,
+      ],
+      [
+        "kHISymbolicHotKeyEnabled": true,
         "kHISymbolicHotKeyCode": 0xFFFF,
         "kHISymbolicHotKeyModifiers": Int(cmdKey),
       ],
@@ -264,6 +288,69 @@ struct ShortcutValidatorTests {
     #expect(
       parsed.contains(ShortcutChord(keyCode: UInt32(kVK_F1), modifiers: command)))
     #expect(parsed.count == 2)
+  }
+
+}
+
+@Suite("Shortcut system sources")
+@MainActor
+struct ShortcutSystemSourcesTests {
+  @Test("formatter maps AppKit menu equivalents for special, arrow, and navigation keys")
+  func formatterMenuKeyEquivalents() {
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_Space)) == " ")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_Tab)) == "\t")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_Return)) == "\r")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_Delete)) == "\u{8}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_ForwardDelete)) == "\u{F728}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_Escape)) == "\u{1b}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_LeftArrow)) == "\u{F702}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_UpArrow)) == "\u{F700}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_Home)) == "\u{F729}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_End)) == "\u{F72B}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_PageUp)) == "\u{F72C}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_PageDown)) == "\u{F72D}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_F1)) == "\u{F704}")
+    #expect(ShortcutFormatter.keyEquivalent(forKeyCode: UInt32(kVK_F20)) == "\u{F717}")
+  }
+
+  @Test("local key monitor translates keys and filters system-defined events")
+  func localKeyMonitorTranslation() {
+    let commandFlags: NSEvent.ModifierFlags = [.command]
+    let down = AppKitLocalKeyEventMonitor.keyEvent(
+      type: .keyDown, keyCode: UInt16(kVK_ANSI_V), modifierFlags: commandFlags,
+      isRepeat: false)
+    #expect(
+      down
+        == .keyDown(
+          keyCode: UInt32(kVK_ANSI_V), modifiers: command, hasFunctionFlag: false,
+          isRepeat: false))
+    let repeatDown = AppKitLocalKeyEventMonitor.keyEvent(
+      type: .keyDown, keyCode: UInt16(kVK_ANSI_V), modifierFlags: commandFlags,
+      isRepeat: true)
+    #expect(
+      repeatDown
+        == .keyDown(
+          keyCode: UInt32(kVK_ANSI_V), modifiers: command, hasFunctionFlag: false,
+          isRepeat: true))
+    let up = AppKitLocalKeyEventMonitor.keyEvent(
+      type: .keyUp, keyCode: UInt16(kVK_ANSI_V), modifierFlags: [], isRepeat: false)
+    #expect(up == .keyUp(keyCode: UInt32(kVK_ANSI_V), modifiers: .none))
+    let flags = AppKitLocalKeyEventMonitor.keyEvent(
+      type: .flagsChanged, keyCode: 0, modifierFlags: [.shift, .function], isRepeat: false)
+    #expect(
+      flags
+        == .flagsChanged(
+          modifiers: ShortcutModifiers(control: false, option: false, shift: true, command: false),
+          hasFunctionFlag: true))
+    let mediaDown = AppKitLocalKeyEventMonitor.systemDefinedEvent(
+      subtype: 8, data1: 0x0A00)
+    #expect(mediaDown == .systemMediaKey)
+    let mediaUp = AppKitLocalKeyEventMonitor.systemDefinedEvent(
+      subtype: 8, data1: 0x0B00)
+    #expect(mediaUp == nil)
+    let unrelated = AppKitLocalKeyEventMonitor.systemDefinedEvent(
+      subtype: 7, data1: 0x0A00)
+    #expect(unrelated == nil)
   }
 }
 

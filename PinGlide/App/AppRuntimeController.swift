@@ -21,6 +21,7 @@ final class AppRuntimeController {
   private(set) var connectivityMonitor: ConnectivityMonitor?
   private(set) var coreRuntime: CoreRuntime?
   private(set) var globalHotKeyController: GlobalHotKeyController?
+  private var fallbackHotKeyController: GlobalHotKeyController?
   private var singleInstanceLock: SingleInstanceLock?
   private var activityToken: NSObjectProtocol?
   private var openMainObserver: NSObjectProtocol?
@@ -195,6 +196,8 @@ final class AppRuntimeController {
     dependencies.environment.windowsMenu = nil
     globalHotKeyController?.teardown()
     globalHotKeyController = nil
+    fallbackHotKeyController?.teardown()
+    fallbackHotKeyController = nil
     storedCoordinator?.settingsWindowController.broadcastTransientCleanup()
     dependencies.onTeardownHotkeysAndPanels()
     if let activityToken {
@@ -282,28 +285,33 @@ extension AppRuntimeController {
   }
 
   private func installGlobalHotKeyController(sessionState: SessionStateProvider) {
-    let hotKeyController = GlobalHotKeyController(
-      settingsStore: dependencies.settingsStore,
-      registrar: dependencies.makeHotKeyRegistrar(),
+    let hotKeyController = makeHotKeyController(
       sessionState: sessionState,
-      latestOtpProvider: { [weak self] in self?.coreRuntime?.client.latestOtp() },
-      clipboardWriter: OtpClipboardWriter(
-        sessionState: sessionState,
-        pasteboard: dependencies.makeClipboardPasteboard()
-      ),
-      secureEventInputChecker: dependencies.secureEventInputChecker
+      latestOtpProvider: { [weak self] in self?.coreRuntime?.client.latestOtp() }
     )
     globalHotKeyController = hotKeyController
     hotKeyController.restoreSavedShortcut()
   }
 
   private func makeFallbackHotKeyController() -> GlobalHotKeyController {
-    let sessionState = SessionStateProvider()
-    return GlobalHotKeyController(
+    if let fallbackHotKeyController { return fallbackHotKeyController }
+    let controller = makeHotKeyController(
+      sessionState: SessionStateProvider(),
+      latestOtpProvider: { nil }
+    )
+    fallbackHotKeyController = controller
+    return controller
+  }
+
+  private func makeHotKeyController(
+    sessionState: SessionStateProvider,
+    latestOtpProvider: @escaping @MainActor () -> (any LatestOtpHandle)?
+  ) -> GlobalHotKeyController {
+    GlobalHotKeyController(
       settingsStore: dependencies.settingsStore,
       registrar: dependencies.makeHotKeyRegistrar(),
       sessionState: sessionState,
-      latestOtpProvider: { nil },
+      latestOtpProvider: latestOtpProvider,
       clipboardWriter: OtpClipboardWriter(
         sessionState: sessionState,
         pasteboard: dependencies.makeClipboardPasteboard()
