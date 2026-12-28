@@ -41,6 +41,7 @@ targets:
       base:
         INFOPLIST_FILE: PinGlide/Resources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     preBuildScripts:
       - name: Validate PinGlideServiceURL
         basedOnDependencyAnalysis: false

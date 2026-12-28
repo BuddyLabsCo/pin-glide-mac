@@ -77,6 +77,11 @@ public enum PinGlideColor {
     Color(nsColor: makeColor(hex: hex, alpha: opacity))
   }
 
+  public static func brandNSColor(for appearance: NSAppearance) -> NSColor {
+    let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    return makeColor(hex: isDark ? 0x138A7C : 0x006B60, alpha: 1)
+  }
+
   private static func makeColor(hex: UInt32, alpha: CGFloat) -> NSColor {
     let red = CGFloat((hex >> 16) & 0xFF) / 255
     let green = CGFloat((hex >> 8) & 0xFF) / 255

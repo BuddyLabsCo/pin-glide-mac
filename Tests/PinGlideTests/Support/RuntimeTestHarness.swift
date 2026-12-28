@@ -24,6 +24,10 @@ final class RuntimeHarness {
   let makeCoreCounter = CounterBox()
   let notifications = NotificationRecorder()
   let exits = ExitRecorder()
+  let topology: DisplayTopology
+  let overlayPresenter = SpyDisplayOverlayPresenter()
+  let pickerPresenter = SpyDisplayPickerPresenter()
+  let appNotificationCenter = NotificationCenter()
 
   var sessionUnlocked: Bool? = true
   var launchMode: LaunchMode = .silentLogin
@@ -60,6 +64,7 @@ final class RuntimeHarness {
     )
     self.launchMode = launchMode
     self.sessionUnlocked = sessionUnlocked
+    topology = makeTestTopology(count: 2)
     client.registration.snapshotValue = RegistrationSnapshot(status: status, pairings: [])
   }
 
@@ -109,6 +114,10 @@ final class RuntimeHarness {
         )
       },
       makeStatusItemHost: { [statusHost] in statusHost },
+      displayTopologyProvider: { [topology] in topology },
+      makeDisplayOverlayPresenter: { [overlayPresenter] in overlayPresenter },
+      makeDisplayPickerPresenter: { [pickerPresenter] in pickerPresenter },
+      appNotificationCenter: appNotificationCenter,
       onClosePopupsForLock: { [self] in onClosePopupsCount += 1 },
       onTeardownHotkeysAndPanels: { [self] in
         onTeardownHookCount += 1

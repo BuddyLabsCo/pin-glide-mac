@@ -1225,6 +1225,40 @@
         }
       }
     },
+    "settings.popup_duration.error.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a positive whole number."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入正整数秒数。"
+          }
+        }
+      }
+    },
+    "settings.error.save_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save failed. Retry."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存失败，请重试。"
+          }
+        }
+      }
+    },
     "login_items.guidance": {
       "extractionState": "manual",
       "localizations": {
@@ -1255,6 +1289,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开登录项设置"
+          }
+        }
+      }
+    },
+    "login_items.error.update_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not update Launch at login. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更新登录项状态，请重试。"
           }
         }
       }

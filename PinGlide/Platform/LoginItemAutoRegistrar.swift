@@ -1,7 +1,7 @@
 import Foundation
 import ServiceManagement
 
-enum LoginItemStatus: Equatable, Sendable {
+public enum LoginItemStatus: Equatable, Sendable {
   case notRegistered
   case enabled
   case requiresApproval
@@ -11,6 +11,8 @@ enum LoginItemStatus: Equatable, Sendable {
 protocol LoginItemService: Sendable {
   var status: LoginItemStatus { get }
   func register() throws
+  func unregister() throws
+  @MainActor func openSystemSettingsLoginItems()
 }
 
 struct SystemLoginItemService: LoginItemService {
@@ -26,6 +28,28 @@ struct SystemLoginItemService: LoginItemService {
 
   func register() throws {
     try SMAppService.mainApp.register()
+  }
+
+  func unregister() throws {
+    try SMAppService.mainApp.unregister()
+  }
+
+  @MainActor
+  func openSystemSettingsLoginItems() {
+    SMAppService.openSystemSettingsLoginItems()
+  }
+}
+
+extension LoginItemService {
+  /// Calls `register()` and returns the authoritative post-call status.
+  func registerAndInspectStatus() -> LoginItemStatus {
+    do {
+      try register()
+    } catch {
+      // SMAppService reports already-registered and user-denied as errors;
+      // the post-call status below is authoritative.
+    }
+    return status
   }
 }
 
@@ -52,13 +76,7 @@ final class LoginItemAutoRegistrar: Sendable {
     let result = store.load()
     guard result.state == .missing || result.state == .valid else { return }
     guard !result.settings.launchAtLoginInitialized else { return }
-    do {
-      try service.register()
-    } catch {
-      // SMAppService reports already-registered and launch-denied-by-user as errors;
-      // the post-call status below is authoritative.
-    }
-    let status = service.status
+    let status = service.registerAndInspectStatus()
     guard status == .enabled || status == .requiresApproval else { return }
     try? store.update { $0.launchAtLoginInitialized = true }
   }

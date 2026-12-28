@@ -47,6 +47,7 @@ struct MainTitlebar: View {
           }
           .buttonStyle(.plain)
           .accessibilityLabel(localization.localized("settings.title"))
+          .help(localization.localized("settings.title"))
           .accessibilityIdentifier("main.settings")
         }
       }

@@ -27,6 +27,7 @@ public final class MainRouteCoordinator {
   public let reduceMotion: ReduceMotionObserver
   public let mainWindowController: MainWindowController
   public let settingsWindowController: SettingsWindowController
+  public let generalSettings: GeneralSettingsModel?
   let flow: MainFlowModel?
   public var onWindowVisibilityChange: (@MainActor () -> Void)?
   public var onOpenSettingsRequest: (@MainActor () -> Void)?
@@ -37,11 +38,13 @@ public final class MainRouteCoordinator {
     reduceMotion: ReduceMotionObserver = ReduceMotionObserver(),
     client: ReceiverCoreClient? = nil,
     reception: ReceptionStart? = nil,
-    attachCoreEventHandler: Bool = true
+    attachCoreEventHandler: Bool = true,
+    generalSettings: GeneralSettingsModel? = nil
   ) {
     self.route = route
     self.localization = localization
     self.reduceMotion = reduceMotion
+    self.generalSettings = generalSettings
     let mainFlow = client.map {
       MainFlowModel(client: $0, localization: localization, initialRoute: route)
     }
@@ -54,7 +57,8 @@ public final class MainRouteCoordinator {
     mainWindowController = main
     let settings = SettingsWindowController(
       localization: localization,
-      reduceMotion: reduceMotion
+      reduceMotion: reduceMotion,
+      generalSettings: generalSettings
     )
     settingsWindowController = settings
     main.onClose = { [weak self] in

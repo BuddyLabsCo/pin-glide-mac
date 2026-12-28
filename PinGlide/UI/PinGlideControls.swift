@@ -80,7 +80,11 @@ struct PinGlideButtonPressStyle: ButtonStyle {
 }
 
 extension View {
-  func pinGlideInput(isInvalid: Bool, isFocused: Bool) -> some View {
+  func pinGlideInput(
+    isInvalid: Bool,
+    isFocused: Bool,
+    font: Font = PinGlideTypography.body
+  ) -> some View {
     let borderColor =
       isInvalid
       ? PinGlideColor.dangerText : (isFocused ? PinGlideColor.brand : PinGlideColor.inputBorder)
@@ -90,7 +94,7 @@ extension View {
     return
       self
       .textFieldStyle(.plain)
-      .font(PinGlideTypography.body)
+      .font(font)
       .foregroundStyle(PinGlideColor.textPrimary)
       .padding(.horizontal, 10)
       .frame(height: 30)

@@ -232,10 +232,20 @@ final class AppRuntimeController {
 @MainActor
 extension AppRuntimeController {
   private func makeCoordinator() -> MainRouteCoordinator {
+    let generalSettings = GeneralSettingsModel(
+      settingsStore: dependencies.settingsStore,
+      localization: dependencies.localization,
+      loginItemService: dependencies.loginItemService,
+      displayTopologyProvider: dependencies.displayTopologyProvider,
+      overlayPresenter: dependencies.makeDisplayOverlayPresenter(),
+      pickerPresenter: dependencies.makeDisplayPickerPresenter(),
+      notificationCenter: dependencies.appNotificationCenter
+    )
     guard let core = coreRuntime else {
       return MainRouteCoordinator(
         localization: dependencies.localization,
-        reduceMotion: dependencies.reduceMotion
+        reduceMotion: dependencies.reduceMotion,
+        generalSettings: generalSettings
       )
     }
     let route = AppDelegate.initialRoute(
@@ -249,7 +259,8 @@ extension AppRuntimeController {
       reduceMotion: dependencies.reduceMotion,
       client: core.client,
       reception: startupReception,
-      attachCoreEventHandler: false
+      attachCoreEventHandler: false,
+      generalSettings: generalSettings
     )
     startupReception = nil
     return coordinator

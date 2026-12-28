@@ -142,8 +142,12 @@ final class FakeLoginItemService: LoginItemService {
   private struct State {
     var status: LoginItemStatus
     var registerCount = 0
+    var unregisterCount = 0
+    var openSettingsCount = 0
     var shouldThrow: Bool
     var postRegisterStatus: LoginItemStatus?
+    var shouldThrowOnUnregister: Bool
+    var postUnregisterStatus: LoginItemStatus?
   }
 
   private let lock: OSAllocatedUnfairLock<State>
@@ -155,7 +159,8 @@ final class FakeLoginItemService: LoginItemService {
   ) {
     lock = OSAllocatedUnfairLock(
       initialState: State(
-        status: status, shouldThrow: shouldThrow, postRegisterStatus: postRegisterStatus))
+        status: status, shouldThrow: shouldThrow, postRegisterStatus: postRegisterStatus,
+        shouldThrowOnUnregister: false, postUnregisterStatus: nil))
   }
 
   var status: LoginItemStatus {
@@ -164,6 +169,14 @@ final class FakeLoginItemService: LoginItemService {
 
   var registerCount: Int {
     lock.withLock { $0.registerCount }
+  }
+
+  var unregisterCount: Int {
+    lock.withLock { $0.unregisterCount }
+  }
+
+  var openSettingsCount: Int {
+    lock.withLock { $0.openSettingsCount }
   }
 
   func setStatus(_ status: LoginItemStatus) {
@@ -178,6 +191,14 @@ final class FakeLoginItemService: LoginItemService {
     lock.withLock { $0.postRegisterStatus = status }
   }
 
+  func setShouldThrowOnUnregister(_ shouldThrow: Bool) {
+    lock.withLock { $0.shouldThrowOnUnregister = shouldThrow }
+  }
+
+  func setPostUnregisterStatus(_ status: LoginItemStatus?) {
+    lock.withLock { $0.postUnregisterStatus = status }
+  }
+
   func register() throws {
     let shouldThrow = lock.withLock { state -> Bool in
       state.registerCount += 1
@@ -189,6 +210,24 @@ final class FakeLoginItemService: LoginItemService {
     if shouldThrow {
       throw LifecycleTestError.loginItemFailure
     }
+  }
+
+  func unregister() throws {
+    let shouldThrow = lock.withLock { state -> Bool in
+      state.unregisterCount += 1
+      if let post = state.postUnregisterStatus {
+        state.status = post
+      }
+      return state.shouldThrowOnUnregister
+    }
+    if shouldThrow {
+      throw LifecycleTestError.loginItemFailure
+    }
+  }
+
+  @MainActor
+  func openSystemSettingsLoginItems() {
+    lock.withLock { $0.openSettingsCount += 1 }
   }
 }
 

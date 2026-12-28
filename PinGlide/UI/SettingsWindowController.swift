@@ -104,9 +104,13 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   private let hostingController: NSHostingController<AnyView>
   private let contentBuilder: @MainActor (SettingsTab) -> AnyView
   private let scheduler: any WindowTransitionScheduling
-  private let maximumWindowHeightProvider: @MainActor () -> CGFloat
+  private let maximumWindowHeightProvider: (@MainActor () -> CGFloat)?
   private var transitionGeneration = 0
-  private var cleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
+  var isShowingSettingsWindow = false
+  var didNotifyBecomeKeyDuringShow = false
+  var cleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
+  var moveCleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
+  var becomeKeyHooks: [(id: UUID, action: @MainActor () -> Void)] = []
   nonisolated(unsafe) private var localizationObserver: NSObjectProtocol?
 
   public convenience init(
@@ -116,9 +120,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     scheduler: any WindowTransitionScheduling = SystemWindowTransitionScheduler(),
     contentWidth: CGFloat = 484,
     initialContentHeight: CGFloat? = nil,
-    maximumWindowHeightProvider: @escaping @MainActor () -> CGFloat = {
-      NSScreen.main?.visibleFrame.height ?? 900
-    }
+    maximumWindowHeightProvider: (@MainActor () -> CGFloat)? = nil,
+    generalSettings: GeneralSettingsModel? = nil
   ) {
     self.init(
       tab: tab,
@@ -129,9 +132,20 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
       initialContentHeight: initialContentHeight,
       maximumWindowHeightProvider: maximumWindowHeightProvider,
       contentBuilder: { tab in
-        AnyView(SettingsRootView(tab: tab))
+        AnyView(SettingsRootView(tab: tab, generalSettings: generalSettings))
       }
     )
+    if let generalSettings {
+      addTransientCleanupHook { [weak generalSettings] in
+        generalSettings?.handleTransientCleanup()
+      }
+      addMoveCleanupHook { [weak generalSettings] in
+        generalSettings?.dismissDisplayPicker()
+      }
+      addBecomeKeyHook { [weak generalSettings] in
+        generalSettings?.refreshExternalState()
+      }
+    }
   }
 
   public init(
@@ -141,9 +155,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     scheduler: any WindowTransitionScheduling,
     contentWidth: CGFloat = 484,
     initialContentHeight: CGFloat? = nil,
-    maximumWindowHeightProvider: @escaping @MainActor () -> CGFloat = {
-      NSScreen.main?.visibleFrame.height ?? 900
-    },
+    maximumWindowHeightProvider: (@MainActor () -> CGFloat)? = nil,
     contentBuilder: @escaping @MainActor (SettingsTab) -> AnyView
   ) {
     self.localization = localization
@@ -233,9 +245,23 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   }
 
   public func show() {
+    let wasKey = window?.isKeyWindow ?? false
+    presentWindow(wasKey: wasKey) {
+      showWindow(nil)
+      window?.makeKeyAndOrderFront(nil)
+      window?.makeFirstResponder(nil)
+    }
+  }
+
+  func presentWindow(wasKey: Bool, display: @MainActor () -> Void) {
     isClosing = false
-    showWindow(nil)
-    window?.makeKeyAndOrderFront(nil)
+    didNotifyBecomeKeyDuringShow = false
+    isShowingSettingsWindow = true
+    defer { isShowingSettingsWindow = false }
+    display()
+    if !wasKey && !didNotifyBecomeKeyDuringShow {
+      broadcastBecomeKey()
+    }
   }
 
   public func selectTab(_ tab: SettingsTab) {
@@ -248,7 +274,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     refreshScrollingAfterLayout()
     let measured = measuredContentHeight()
     if measured > 0 {
-      setContentHeight(measured)
+      setContentHeight(measured, animated: isVisible)
     }
   }
 
@@ -256,7 +282,10 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     guard let window else { return }
     let desired = max(0, height)
     let chrome = chromeHeight(in: window)
-    let maximumContentHeight = max(0, maximumWindowHeightProvider() - chrome)
+    let maximumWindowHeight =
+      maximumWindowHeightProvider?() ?? window.screen?.visibleFrame.height
+      ?? NSScreen.main?.visibleFrame.height ?? 900
+    let maximumContentHeight = max(0, maximumWindowHeight - chrome)
     let targetContentHeight = min(desired, maximumContentHeight)
     let needsScrolling = desired > maximumContentHeight + 0.5
     desiredContentHeight = desired
@@ -293,24 +322,6 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
       }
     } else {
       settleTransition(generation: generation)
-    }
-  }
-
-  @discardableResult
-  public func addTransientCleanupHook(_ action: @escaping @MainActor () -> Void) -> UUID {
-    let id = UUID()
-    cleanupHooks.append((id: id, action: action))
-    return id
-  }
-
-  public func removeTransientCleanupHook(_ id: UUID) {
-    cleanupHooks.removeAll { $0.id == id }
-  }
-
-  public func broadcastTransientCleanup() {
-    let hooks = cleanupHooks
-    for hook in hooks {
-      hook.action()
     }
   }
 

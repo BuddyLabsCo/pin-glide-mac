@@ -28,6 +28,14 @@ struct AppRuntimeDependencies {
   var networkPathMonitor: any NetworkPathMonitoring = SystemNetworkPathMonitor()
   var makeCore: @MainActor () throws -> CoreRuntime
   var makeStatusItemHost: @MainActor () -> any StatusItemHosting = { SystemStatusItemHost() }
+  var displayTopologyProvider: @MainActor () -> DisplayTopology = { DisplayTopology.current() }
+  var makeDisplayOverlayPresenter: @MainActor () -> any DisplayOverlayPresenting = {
+    DisplayOverlayController()
+  }
+  var makeDisplayPickerPresenter: @MainActor () -> any DisplayPickerPresenting = {
+    DisplayPickerPanelController()
+  }
+  var appNotificationCenter: NotificationCenter = .default
   var onClosePopupsForLock: @MainActor () -> Void = {}
   var onTeardownHotkeysAndPanels: @MainActor () -> Void = {}
   var flushBeforeExit: @MainActor () -> Void = {

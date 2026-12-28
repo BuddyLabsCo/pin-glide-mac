@@ -2,11 +2,20 @@ import SwiftUI
 
 struct SettingsRootView: View {
   let tab: SettingsTab
+  var generalSettings: GeneralSettingsModel?
 
   var body: some View {
+    content
+      .frame(width: 484, alignment: .topLeading)
+      .background(PinGlideWindowBackdrop())
+      .reportsSettingsHeight()
+  }
+
+  @ViewBuilder
+  private var content: some View {
     switch tab {
     case .general:
-      SettingsGeneralSlot()
+      SettingsGeneralSlot(model: generalSettings)
     case .aiExtraction:
       SettingsAIExtractionSlot()
     }
