@@ -6,12 +6,16 @@ struct PinGlideButton: View {
     case primary
     case secondary
     case smallSecondary
+    case heroPrimary
+    case smallPrimary
+    case smallDanger
   }
 
   let title: String
   var kind: Kind = .primary
   let action: () -> Void
 
+  @Environment(\.isEnabled) private var isEnabled
   @State private var isHovered = false
 
   var body: some View {
@@ -21,6 +25,7 @@ struct PinGlideButton: View {
         .foregroundStyle(foregroundColor)
         .lineLimit(1)
         .padding(.horizontal, horizontalPadding)
+        .frame(maxWidth: kind == .heroPrimary ? .infinity : nil)
         .frame(height: height)
         .background(backgroundColor, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
         .overlay(
@@ -28,38 +33,55 @@ struct PinGlideButton: View {
             .stroke(borderColor, lineWidth: kind == .primary ? 0 : 1)
         )
         .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .opacity(isEnabled ? 1 : 0.48)
     }
     .buttonStyle(PinGlideButtonPressStyle())
-    .onHover { isHovered = $0 }
+    .onHover { isHovered = $0 && isEnabled }
   }
 
   private var height: CGFloat {
     switch kind {
     case .primary, .secondary: return 32
-    case .smallSecondary: return 26
+    case .heroPrimary: return 36
+    case .smallSecondary, .smallPrimary, .smallDanger: return 26
     }
   }
 
   private var fontSize: CGFloat {
-    kind == .smallSecondary ? 12 : 13
+    switch kind {
+    case .smallSecondary, .smallPrimary, .smallDanger: return 12
+    case .heroPrimary: return 13.5
+    default: return 13
+    }
   }
 
   private var horizontalPadding: CGFloat {
-    kind == .smallSecondary ? 10 : 14
+    switch kind {
+    case .smallSecondary, .smallPrimary, .smallDanger: return 10
+    default: return 14
+    }
   }
 
   private var radius: CGFloat {
-    kind == .smallSecondary ? 6 : 8
+    switch kind {
+    case .smallSecondary, .smallPrimary, .smallDanger: return 6
+    default: return 8
+    }
   }
 
   private var foregroundColor: Color {
-    kind == .primary ? .white : PinGlideColor.textPrimary
+    switch kind {
+    case .primary, .heroPrimary, .smallPrimary, .smallDanger: return .white
+    case .secondary, .smallSecondary: return PinGlideColor.textPrimary
+    }
   }
 
   private var backgroundColor: Color {
     switch kind {
-    case .primary:
+    case .primary, .heroPrimary, .smallPrimary:
       return isHovered ? PinGlideColor.brandHover : PinGlideColor.brand
+    case .smallDanger:
+      return isHovered ? PinGlideColor.dangerHover : PinGlideColor.dangerFill
     case .secondary, .smallSecondary:
       return isHovered
         ? PinGlideColor.secondaryButtonHover : PinGlideColor.secondaryButtonBackground
@@ -67,7 +89,10 @@ struct PinGlideButton: View {
   }
 
   private var borderColor: Color {
-    kind == .primary ? .clear : PinGlideColor.secondaryButtonBorder
+    switch kind {
+    case .primary, .heroPrimary, .smallPrimary, .smallDanger: return .clear
+    case .secondary, .smallSecondary: return PinGlideColor.secondaryButtonBorder
+    }
   }
 }
 

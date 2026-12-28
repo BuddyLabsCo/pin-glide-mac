@@ -58,7 +58,7 @@ struct MainRootView: View {
         fallbackMode: .recoverReceiver,
         flow: flow)
     case .devices:
-      DevicesSlot(localization: localization)
+      DevicesSlot(localization: localization, reduceMotion: reduceMotion, flow: flow)
     }
   }
 }

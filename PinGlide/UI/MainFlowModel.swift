@@ -14,6 +14,10 @@ final class MainFlowModel {
   var nameDraft = ""
   var nameError: SenderNameError?
   var currentRoute: MainRoute
+  var deviceEditor: DeviceEditorState?
+  var deviceRevealRequest: DeviceRevealRequest?
+  var cachedPairingAction: PairingStart?
+  var isDevicesActionBusy = false
   private(set) var isMainVisible = false
 
   @ObservationIgnored var operation: (any PairingOperationHandle)?
@@ -21,6 +25,7 @@ final class MainFlowModel {
   @ObservationIgnored var lastQRMatrix: QrMatrix?
   @ObservationIgnored var startupOperation: (any PairingOperationHandle)?
   @ObservationIgnored var pendingStart: PairingStart?
+  @ObservationIgnored var deviceRevealToken = 0
   @ObservationIgnored let now: @MainActor () -> Date
   @ObservationIgnored var onRouteRequest: ((MainRoute) -> Void)?
 
@@ -34,7 +39,9 @@ final class MainFlowModel {
     self.localization = localization
     self.currentRoute = initialRoute
     self.now = now
-    registration = client.receiverRegistration().snapshot()
+    let registrationHandle = client.receiverRegistration()
+    registration = registrationHandle.snapshot()
+    cachedPairingAction = registrationHandle.pairingAction()
   }
 
   func attach(route: MainRoute) {
@@ -45,6 +52,9 @@ final class MainFlowModel {
 
   func routeDidChange(_ route: MainRoute) {
     currentRoute = route
+    if route != .devices {
+      clearDeviceEditor()
+    }
     if isMainVisible {
       refreshPairingState()
     }
@@ -86,6 +96,11 @@ final class MainFlowModel {
 
   func registerNewReceiver() {
     startPairing(mode: .enrollment, start: .fresh)
+  }
+
+  func resumeBackgroundPairing() {
+    guard let background = backgroundPairingMode else { return }
+    _ = resumeBackgroundPairing(for: background)
   }
 
   func navigateBack() {
