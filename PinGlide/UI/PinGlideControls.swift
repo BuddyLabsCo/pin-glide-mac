@@ -181,7 +181,7 @@ final class WindowCaretToEndView: NSView {
   private var handledRequest = 0
   private var pendingRequest: Int?
   private var settleScheduled = false
-  private var observers: [NSObjectProtocol] = []
+  nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
 
   var hasPendingRequest: Bool {
     pendingRequest != nil
@@ -189,6 +189,17 @@ final class WindowCaretToEndView: NSView {
 
   var activeObserverCount: Int {
     observers.count
+  }
+
+  deinit {
+    Self.removeNotificationObservers(observers)
+  }
+
+  private static func removeNotificationObservers(_ observers: [NSObjectProtocol]) {
+    let center = NotificationCenter.default
+    for observer in observers {
+      center.removeObserver(observer)
+    }
   }
 
   func requestCaretToEnd(_ request: Int) {
@@ -266,10 +277,7 @@ final class WindowCaretToEndView: NSView {
   }
 
   private func removeObservers() {
-    let center = NotificationCenter.default
-    for observer in observers {
-      center.removeObserver(observer)
-    }
+    Self.removeNotificationObservers(observers)
     observers.removeAll()
   }
 

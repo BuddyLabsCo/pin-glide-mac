@@ -35,6 +35,17 @@ struct DevicesRetryTests {
     #expect(harness.flow.currentRoute == .devices)
     #expect(harness.flow.registration.status == .unavailable)
     #expect(harness.flow.deviceEditor == nil)
+
+    harness.client.registration.snapshotValue = RegistrationSnapshot(
+      status: .registered,
+      pairings: [makeSenderDevice("p1", "Pixel 9 Pro")]
+    )
+    harness.client.registration.pairingActionValue = .addSender
+    harness.flow.retryRegistration()
+    #expect(harness.client.startReceiverCount == 2)
+    #expect(harness.flow.registration.status == .registered)
+    #expect(harness.flow.registration.pairings.map(\.pairingId) == ["p1"])
+    #expect(harness.flow.currentRoute == .devices)
   }
 
   @Test("Retry from an unregistered receiver routes back to Welcome")
@@ -93,15 +104,10 @@ struct DevicesRetryTests {
     client.registration.snapshotValue = RegistrationSnapshot(status: .unavailable, pairings: [])
     client.registration.pairingActionValue = .startupUnavailable
     client.registration.reconciledValue = true
-    let coordinator = MainRouteCoordinator(
-      route: .devices,
-      localization: makeTestLocalization(),
-      reduceMotion: ControllableReduceMotion(true).makeObserver(),
-      client: client
-    )
-    let flow = try #require(coordinator.flow)
-    coordinator.showMain()
-    defer { coordinator.closeMain() }
+    let harness = try DevicesCoordinatorHarness(route: .devices, client: client)
+    let coordinator = harness.coordinator
+    let flow = harness.flow
+    defer { harness.close() }
 
     flow.performDevicesPrimaryAction()
 
@@ -127,15 +133,10 @@ struct DevicesRetryTests {
     client.registration.snapshotValue = RegistrationSnapshot(status: .unavailable, pairings: [])
     client.registration.pairingActionValue = .startupUnavailable
     client.registration.reconciledValue = true
-    let coordinator = MainRouteCoordinator(
-      route: .devices,
-      localization: makeTestLocalization(),
-      reduceMotion: ControllableReduceMotion(true).makeObserver(),
-      client: client
-    )
-    let flow = try #require(coordinator.flow)
-    coordinator.showMain()
-    defer { coordinator.closeMain() }
+    let harness = try DevicesCoordinatorHarness(route: .devices, client: client)
+    let coordinator = harness.coordinator
+    let flow = harness.flow
+    defer { harness.close() }
 
     flow.performDevicesPrimaryAction()
 

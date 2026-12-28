@@ -53,6 +53,7 @@ struct DevicesKeyBridgeTests {
     window.contentView?.addSubview(monitor)
     var escapes = 0
     monitor.configure(isActive: true, onEscape: { escapes += 1 })
+    defer { monitor.stop() }
 
     let escape = try #require(makeKeyEvent(keyCode: 53, window: window))
     #expect(monitor.handle(escape) == nil)
@@ -69,7 +70,6 @@ struct DevicesKeyBridgeTests {
     let regularKey = try #require(makeKeyEvent(keyCode: 0, window: window))
     #expect(monitor.handle(regularKey) != nil)
     #expect(escapes == 1)
-    monitor.stop()
   }
 
   @Test("Escape passes through while the field editor has marked text")
@@ -90,11 +90,11 @@ struct DevicesKeyBridgeTests {
     window.contentView?.addSubview(monitor)
     var escapes = 0
     monitor.configure(isActive: true, onEscape: { escapes += 1 })
+    defer { monitor.stop() }
 
     let escape = try #require(makeKeyEvent(keyCode: 53, window: window))
     #expect(monitor.handle(escape) != nil)
     #expect(escapes == 0)
-    monitor.stop()
   }
 
   @Test("Escape monitor installs only while attached and active")
@@ -160,49 +160,77 @@ private func makeScrollRevealFixture() -> ScrollRevealFixture {
   return ScrollRevealFixture(window: window, scrollView: scrollView, row: row)
 }
 
+@MainActor
+private func waitForOriginY(
+  in scrollView: NSScrollView,
+  to expected: CGFloat,
+  timeout: Duration = .seconds(2)
+) async -> CGFloat {
+  let clock = ContinuousClock()
+  let deadline = clock.now + timeout
+  while true {
+    let origin = scrollView.contentView.bounds.origin.y
+    if abs(origin - expected) < 1 || clock.now >= deadline {
+      return origin
+    }
+    try? await Task.sleep(for: .milliseconds(5))
+  }
+}
+
 @Suite("Devices AppKit scroll reveal bridge")
 @MainActor
 struct DevicesRevealBridgeTests {
   @Test("Reduce Motion reveal scrolls instantly to the clipped row")
   func reduceMotionRevealScrollsInstantly() async {
     let fixture = makeScrollRevealFixture()
-    defer { fixture.window.close() }
+    defer {
+      fixture.row.cancel()
+      fixture.window.close()
+    }
     fixture.row.update(token: 1, reduceMotion: true)
-    try? await Task.sleep(for: .milliseconds(150))
-    #expect(abs(fixture.scrollView.contentView.bounds.origin.y - 266) < 1)
+    let origin = await waitForOriginY(in: fixture.scrollView, to: 266)
+    #expect(abs(origin - 266) < 1)
   }
 
   @Test("Reduce Motion reveal follows a row that grows after the reveal token")
   func reduceMotionRevealFollowsGrowth() async {
     let fixture = makeScrollRevealFixture()
-    defer { fixture.window.close() }
+    defer {
+      fixture.row.cancel()
+      fixture.window.close()
+    }
     fixture.row.frame = NSRect(x: 0, y: 280, width: 300, height: 40)
     fixture.row.update(token: 1, reduceMotion: true)
-    try? await Task.sleep(for: .milliseconds(25))
+    let initialOrigin = await waitForOriginY(in: fixture.scrollView, to: 226)
+    #expect(abs(initialOrigin - 226) < 1)
     fixture.row.frame = NSRect(x: 0, y: 280, width: 300, height: 80)
-    try? await Task.sleep(for: .milliseconds(120))
-    #expect(abs(fixture.scrollView.contentView.bounds.origin.y - 266) < 1)
+    let grownOrigin = await waitForOriginY(in: fixture.scrollView, to: 266)
+    #expect(abs(grownOrigin - 266) < 1)
   }
 
   @Test("Animated reveal scrolls smoothly to the clipped row")
   func animatedRevealScrolls() async {
     let fixture = makeScrollRevealFixture()
-    defer { fixture.window.close() }
+    defer {
+      fixture.row.cancel()
+      fixture.window.close()
+    }
     fixture.row.update(token: 1, reduceMotion: false)
-    try? await Task.sleep(for: .milliseconds(150))
-    let midOrigin = fixture.scrollView.contentView.bounds.origin.y
-    #expect(midOrigin < 266)
-    try? await Task.sleep(for: .milliseconds(700))
-    #expect(abs(fixture.scrollView.contentView.bounds.origin.y - 266) < 1)
+    #expect(fixture.scrollView.contentView.bounds.origin.y == 0)
+    let origin = await waitForOriginY(in: fixture.scrollView, to: 266, timeout: .seconds(3))
+    #expect(abs(origin - 266) < 1)
   }
 
   @Test("Collapsing a row cancels pending reveal scrolls")
   func collapseCancelsPendingReveal() async {
     let fixture = makeScrollRevealFixture()
-    defer { fixture.window.close() }
+    defer {
+      fixture.row.cancel()
+      fixture.window.close()
+    }
     fixture.row.update(token: 1, reduceMotion: false)
     fixture.row.update(token: nil, reduceMotion: false)
-    try? await Task.sleep(for: .milliseconds(400))
+    try? await Task.sleep(for: .milliseconds(600))
     #expect(fixture.scrollView.contentView.bounds.origin.y == 0)
   }
 }

@@ -46,15 +46,10 @@ struct DevicesResumeTests {
       pairings: [makeSenderDevice("p1", "Pixel 9 Pro")]
     )
     client.registration.pairingActionValue = .recoverReceiver
-    let coordinator = MainRouteCoordinator(
-      route: .devices,
-      localization: makeTestLocalization(),
-      reduceMotion: ControllableReduceMotion(true).makeObserver(),
-      client: client
-    )
-    let flow = try #require(coordinator.flow)
-    coordinator.showMain()
-    defer { coordinator.closeMain() }
+    let harness = try DevicesCoordinatorHarness(route: .devices, client: client)
+    let coordinator = harness.coordinator
+    let flow = harness.flow
+    defer { harness.close() }
 
     flow.startRecoverReceiver()
     let handle = try #require(client.pairingOperationHandle)
@@ -82,15 +77,10 @@ struct DevicesResumeTests {
       pairings: [makeSenderDevice("p1", "Pixel 9 Pro")]
     )
     client.registration.pairingActionValue = .recoverReceiver
-    let coordinator = MainRouteCoordinator(
-      route: .devices,
-      localization: makeTestLocalization(),
-      reduceMotion: ControllableReduceMotion(true).makeObserver(),
-      client: client
-    )
-    let flow = try #require(coordinator.flow)
-    coordinator.showMain()
-    defer { coordinator.closeMain() }
+    let harness = try DevicesCoordinatorHarness(route: .devices, client: client)
+    let coordinator = harness.coordinator
+    let flow = harness.flow
+    defer { harness.close() }
 
     flow.startRecoverReceiver()
     let handle = try #require(client.pairingOperationHandle)
@@ -112,15 +102,10 @@ struct DevicesResumeTests {
   @Test("Resuming reconciled background recovery settles on devices without resurrecting mode")
   func resumeReconciledBackgroundRecovery() throws {
     let client = FakeReceiverCoreClient()
-    let coordinator = MainRouteCoordinator(
-      route: .recoverReceiver,
-      localization: makeTestLocalization(),
-      reduceMotion: ControllableReduceMotion(true).makeObserver(),
-      client: client
-    )
-    let flow = try #require(coordinator.flow)
-    coordinator.showMain()
-    defer { coordinator.closeMain() }
+    let harness = try DevicesCoordinatorHarness(route: .recoverReceiver, client: client)
+    let coordinator = harness.coordinator
+    let flow = harness.flow
+    defer { harness.close() }
 
     flow.startRecoverReceiver()
     let handle = try #require(client.pairingOperationHandle)

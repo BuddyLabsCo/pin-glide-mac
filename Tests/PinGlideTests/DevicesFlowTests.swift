@@ -3,6 +3,28 @@ import Testing
 @testable import PinGlide
 
 @MainActor
+struct DevicesCoordinatorHarness {
+  let coordinator: MainRouteCoordinator
+  let flow: MainFlowModel
+
+  init(route: MainRoute = .devices, client: FakeReceiverCoreClient) throws {
+    let coordinator = MainRouteCoordinator(
+      route: route,
+      localization: makeTestLocalization(),
+      reduceMotion: ControllableReduceMotion(true).makeObserver(),
+      client: client
+    )
+    coordinator.showMain()
+    self.coordinator = coordinator
+    flow = try #require(coordinator.flow)
+  }
+
+  func close() {
+    coordinator.closeMain()
+  }
+}
+
+@MainActor
 func makeDevicesTestFlow(
   status: RegistrationStatus = .registered,
   pairings: [SenderDevice] = [],
