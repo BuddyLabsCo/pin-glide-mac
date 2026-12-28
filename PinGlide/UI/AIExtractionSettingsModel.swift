@@ -31,6 +31,7 @@ public final class AIExtractionSettingsModel {
   @ObservationIgnored private var touchedModelName = false
   @ObservationIgnored private var touchedApiKey = false
   @ObservationIgnored private var isApiKeyFocused = false
+  @ObservationIgnored private var remaskKeyOnBlur = false
 
   public init(client: any ReceiverCoreClient) {
     self.client = client
@@ -115,14 +116,21 @@ public final class AIExtractionSettingsModel {
 
   public func setApiKeyFocused(_ focused: Bool) {
     isApiKeyFocused = focused
-    if !focused && isReusingSavedKey {
+    guard !focused else { return }
+    if remaskKeyOnBlur {
+      remaskKeyOnBlur = false
       isKeyRevealed = false
+      if isReusingSavedKey {
+        apiKeyDraft = ""
+      }
+    } else if isReusingSavedKey && !isKeyRevealed && !apiKeyDraft.isEmpty {
       apiKeyDraft = ""
     }
   }
 
   public func toggleKeyReveal() {
     guard isEnabled, source == .custom else { return }
+    remaskKeyOnBlur = false
     if isKeyRevealed {
       isKeyRevealed = false
       if isReusingSavedKey {
@@ -179,6 +187,7 @@ extension AIExtractionSettingsModel {
     apiKeyDraft = ""
     isKeyRevealed = false
     isApiKeyFocused = false
+    remaskKeyOnBlur = false
     keyReadErrorKey = nil
     isBaseUrlInvalid = false
     isModelNameInvalid = false
@@ -255,9 +264,12 @@ extension AIExtractionSettingsModel {
     }
     savedCustom = client.settings().custom
     let keepsKeyFieldState = field == .apiKey && isApiKeyFocused
-    if !keepsKeyFieldState {
+    if keepsKeyFieldState {
+      remaskKeyOnBlur = true
+    } else {
       apiKeyDraft = ""
       isKeyRevealed = false
+      remaskKeyOnBlur = false
     }
     isReusingSavedKey = true
     keyReadErrorKey = nil
