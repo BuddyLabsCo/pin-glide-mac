@@ -83,10 +83,11 @@ struct NotificationObservationTests {
     let screenNames: Set<NSNotification.Name> = [
       SessionLockMonitor.screenLockedNotification, SessionLockMonitor.screenUnlockedNotification,
     ]
-    #expect(
-      distributed.registrations
-        .filter { registration in registration.name.map(screenNames.contains) ?? false }
-        .allSatisfy { $0.suspensionBehavior == .deliverImmediately })
+    let screenRegistrations = distributed.registrations.filter { registration in
+      registration.name.map(screenNames.contains) ?? false
+    }
+    #expect(Set(screenRegistrations.compactMap(\.name)) == screenNames)
+    #expect(screenRegistrations.allSatisfy { $0.suspensionBehavior == .deliverImmediately })
     #expect(!runtime.coordinator.isMainVisible)
 
     distributed.deliver(scoped)

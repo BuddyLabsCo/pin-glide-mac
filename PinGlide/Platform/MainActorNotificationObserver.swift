@@ -13,7 +13,7 @@ enum MainActorNotificationObserver {
         observer,
         selector: #selector(SelectorNotificationObserver.handleNotification(_:)),
         name: name,
-        object: nil,
+        object: object as? String,
         suspensionBehavior: .deliverImmediately
       )
       return observer
