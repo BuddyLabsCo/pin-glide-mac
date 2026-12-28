@@ -34,6 +34,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     runtime?.terminate()
   }
+
+  static func initialRoute(
+    registration: RegistrationSnapshot,
+    operation: (any PairingOperationHandle)?,
+    reception: ReceptionStart?
+  ) -> MainRoute {
+    if let operation = operation ?? reception?.operation {
+      return operation.pairingMode.route
+    }
+    if let reception, case .pendingEnrollment(let recovering) = reception.startup {
+      return recovering ? .recoverReceiver : .pairing
+    }
+    return registration.status == .unregistered ? .welcome : .devices
+  }
 }
 
 @MainActor

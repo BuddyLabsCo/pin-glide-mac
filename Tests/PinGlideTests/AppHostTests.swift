@@ -68,6 +68,50 @@ struct AppHostTests {
     )
   }
 
+  @Test("Startup routes active and pending pairing operations before default screens")
+  @MainActor
+  func startupRouteSelection() {
+    let unregistered = RegistrationSnapshot(status: .unregistered, pairings: [])
+    let registered = RegistrationSnapshot(status: .registered, pairings: [])
+    let enrollment = FakePairingOperationHandle()
+    let addSender = FakePairingOperationHandle(addingSender: true, enrollmentActive: false)
+    let recovering = FakePairingOperationHandle(
+      recoveringReceiver: true, enrollmentActive: false)
+
+    #expect(
+      AppDelegate.initialRoute(
+        registration: unregistered, operation: enrollment, reception: nil) == .pairing)
+    #expect(
+      AppDelegate.initialRoute(
+        registration: unregistered, operation: addSender, reception: nil) == .addSender)
+    #expect(
+      AppDelegate.initialRoute(
+        registration: unregistered,
+        operation: nil,
+        reception: ReceptionStart(startup: .registered, operation: recovering)
+      ) == .recoverReceiver)
+    #expect(
+      AppDelegate.initialRoute(
+        registration: unregistered,
+        operation: nil,
+        reception: ReceptionStart(
+          startup: .pendingEnrollment(recoveringReceiver: false), operation: nil)
+      ) == .pairing)
+    #expect(
+      AppDelegate.initialRoute(
+        registration: registered,
+        operation: nil,
+        reception: ReceptionStart(
+          startup: .pendingEnrollment(recoveringReceiver: true), operation: nil)
+      ) == .recoverReceiver)
+    #expect(
+      AppDelegate.initialRoute(registration: unregistered, operation: nil, reception: nil)
+        == .welcome)
+    #expect(
+      AppDelegate.initialRoute(registration: registered, operation: nil, reception: nil)
+        == .devices)
+  }
+
   @Test("ServiceOrigin accepts HTTPS origins only")
   func serviceOriginValidation() throws {
     #expect(

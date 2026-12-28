@@ -25,6 +25,7 @@ final class AppRuntimeController {
   private var openMainObserver: NSObjectProtocol?
   private var pendingOpenMain = false
   private var isAcceptingCommands = true
+  private var startupReception: ReceptionStart?
   private var hasStarted = false
   private var isTerminated = false
 
@@ -40,12 +41,12 @@ final class AppRuntimeController {
     if let storedCoordinator {
       return storedCoordinator
     }
-    let coordinator = MainRouteCoordinator(
-      localization: dependencies.localization,
-      reduceMotion: dependencies.reduceMotion
-    )
+    let coordinator = makeCoordinator()
     coordinator.onWindowVisibilityChange = { [weak self] in
       self?.syncActivationPolicy()
+    }
+    coordinator.onOpenSettingsRequest = { [weak self] in
+      self?.openSettings()
     }
     storedCoordinator = coordinator
     return coordinator
@@ -128,7 +129,7 @@ final class AppRuntimeController {
     connectivity.start()
 
     do {
-      _ = try core.client.startReceiver()
+      startupReception = try core.client.startReceiver()
     } catch {
       log("Failed to start receiver: \(error)")
     }
@@ -147,7 +148,13 @@ final class AppRuntimeController {
       return
     }
     activationPolicyController.prepareToPresentWindow()
-    coordinator.showMain(route: mainRoute(for: core.client))
+    let wasCreated = hasCreatedCoordinator
+    let current = coordinator
+    if wasCreated {
+      current.showMain(route: reopenRoute(for: core.client, coordinator: current))
+    } else {
+      current.showMain()
+    }
   }
 
   func openSettings(tab: SettingsTab? = nil) {
@@ -196,9 +203,12 @@ final class AppRuntimeController {
     }
     singleInstanceLock?.release()
     singleInstanceLock = nil
+    startupReception = nil
   }
 
   func handleCoreEvent(_ event: ReceiverCoreEvent) {
+    guard !isTerminated else { return }
+    storedCoordinator?.handleCoreEvent(event)
     switch event {
     case .refresh, .state:
       refreshChrome()
@@ -221,6 +231,58 @@ final class AppRuntimeController {
 
 @MainActor
 extension AppRuntimeController {
+  private func makeCoordinator() -> MainRouteCoordinator {
+    guard let core = coreRuntime else {
+      return MainRouteCoordinator(
+        localization: dependencies.localization,
+        reduceMotion: dependencies.reduceMotion
+      )
+    }
+    let route = AppDelegate.initialRoute(
+      registration: core.client.receiverRegistration().snapshot(),
+      operation: core.client.pairingOperation(),
+      reception: startupReception
+    )
+    let coordinator = MainRouteCoordinator(
+      route: route,
+      localization: dependencies.localization,
+      reduceMotion: dependencies.reduceMotion,
+      client: core.client,
+      reception: startupReception,
+      attachCoreEventHandler: false
+    )
+    startupReception = nil
+    return coordinator
+  }
+
+  private func reopenRoute(
+    for client: any ReceiverCoreClient,
+    coordinator: MainRouteCoordinator
+  ) -> MainRoute {
+    if let operation = client.pairingOperation(), !isDismissed(operation, client: client) {
+      return operation.pairingMode.route
+    }
+    if let mode = coordinator.flow?.mode {
+      return mode.route
+    }
+    return client.receiverRegistration().snapshot().status == .unregistered
+      ? .welcome : .devices
+  }
+
+  private func isDismissed(
+    _ operation: any PairingOperationHandle,
+    client: any ReceiverCoreClient
+  ) -> Bool {
+    switch operation.progress() {
+    case .completed:
+      return true
+    case .recoveryConnected:
+      return client.receiverRegistration().reconciled()
+    default:
+      return false
+    }
+  }
+
   private func handleSecondaryInstance(ownerPID: pid_t?) {
     if dependencies.launchMode == .silentLogin {
       dependencies.exitProcess(0)
@@ -282,6 +344,7 @@ extension AppRuntimeController {
   private func releaseStartupResources() {
     isAcceptingCommands = false
     pendingOpenMain = false
+    startupReception = nil
     if let openMainObserver {
       dependencies.distributedCenter.removeObserver(openMainObserver)
       self.openMainObserver = nil
@@ -293,15 +356,6 @@ extension AppRuntimeController {
     singleInstanceLock?.release()
     singleInstanceLock = nil
   }
-}
-
-private func mainRoute(for client: any ReceiverCoreClient) -> MainRoute {
-  if let operation = client.pairingOperation() {
-    if operation.recoveringReceiver() { return .recoverReceiver }
-    if operation.addingSender() { return .addSender }
-    return .pairing
-  }
-  return client.receiverRegistration().snapshot().status == .unregistered ? .welcome : .devices
 }
 
 private func log(_ message: String) {

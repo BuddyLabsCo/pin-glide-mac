@@ -11,33 +11,50 @@ enum WindowPresence {
 @MainActor
 public final class MainWindowController: NSWindowController, NSWindowDelegate {
   public private(set) var contentSize: CGSize
+  public let localization: LocalizationController
   public var onClose: (() -> Void)?
+  private let hostingView: NSHostingView<AnyView>
+  nonisolated(unsafe) private var localizationObserver: NSObjectProtocol?
+  private static let toolbarIdentifier = NSToolbar.Identifier("com.buddylabs.pinglide.main")
   private var isClosing = false
 
   public convenience init(
     rootView: AnyView? = nil,
-    contentSize: CGSize = CGSize(width: 396, height: 560)
+    contentSize: CGSize = CGSize(width: 396, height: 560),
+    localization: LocalizationController = LocalizationController()
   ) {
     if let rootView {
-      self.init(rootView: rootView, contentSize: contentSize)
+      self.init(rootView: rootView, contentSize: contentSize, localization: localization)
     } else {
       self.init(
         rootView: AnyView(
           MainRootView(
             route: .welcome,
-            localization: LocalizationController(),
+            localization: localization,
             reduceMotion: ReduceMotionObserver()
           )),
-        contentSize: contentSize
+        contentSize: contentSize,
+        localization: localization
       )
     }
   }
 
-  public init(rootView: AnyView, contentSize: CGSize) {
+  public init(
+    rootView: AnyView,
+    contentSize: CGSize,
+    localization: LocalizationController = LocalizationController()
+  ) {
     self.contentSize = contentSize
+    self.localization = localization
+    let hosting = NSHostingView(rootView: rootView)
+    hosting.sizingOptions = []
+    hosting.translatesAutoresizingMaskIntoConstraints = true
+    hosting.autoresizingMask = [.width, .height]
+    hosting.frame = NSRect(origin: .zero, size: contentSize)
+    hostingView = hosting
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: contentSize),
-      styleMask: [.titled, .closable, .miniaturizable],
+      styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
@@ -46,14 +63,39 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.isReleasedWhenClosed = false
     window.tabbingMode = .disallowed
     window.isRestorable = false
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.titlebarSeparatorStyle = .none
+    window.title = localization.localized("product.name")
+    let toolbar = NSToolbar(identifier: Self.toolbarIdentifier)
+    toolbar.displayMode = .iconOnly
+    toolbar.allowsUserCustomization = false
+    toolbar.autosavesConfiguration = false
+    window.toolbar = toolbar
+    window.toolbarStyle = .unifiedCompact
     window.delegate = self
-    window.contentViewController = NSHostingController(rootView: rootView)
+    window.contentView = hosting
     applyFixedSize(contentSize)
+    localizationObserver = MainActorNotificationObserver.observe(
+      center: localization.notificationCenter,
+      name: LocalizationController.didChangeNotification,
+      object: localization
+    ) { [weak self] in
+      self?.refreshWindowTitle()
+    }
     window.center()
   }
 
   required init?(coder: NSCoder) {
     fatalError("MainWindowController does not support NSCoder")
+  }
+
+  deinit {
+    if let localizationObserver {
+      localization.notificationCenter.removeObserver(localizationObserver)
+    }
   }
 
   public var isVisible: Bool {
@@ -71,7 +113,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   public func setRootView(_ rootView: AnyView) {
-    (window?.contentViewController as? NSHostingController<AnyView>)?.rootView = rootView
+    hostingView.rootView = rootView
   }
 
   public func setContentSize(_ size: CGSize) {
@@ -86,6 +128,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   public func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
     false
+  }
+
+  private func refreshWindowTitle() {
+    window?.title = localization.localized("product.name")
   }
 
   private func applyFixedSize(_ size: CGSize) {

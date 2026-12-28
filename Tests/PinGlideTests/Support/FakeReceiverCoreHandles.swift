@@ -166,6 +166,11 @@ final class FakePairingOperationHandle: PairingOperationHandle {
     set { lock.withLock { $0.progress = newValue } }
   }
 
+  var qrValue: PairingQr? {
+    get { lock.withLock { $0.qr } }
+    set { lock.withLock { $0.qr = newValue } }
+  }
+
   var cancelCount: Int {
     lock.withLock { $0.cancelCount }
   }

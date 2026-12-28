@@ -26,6 +26,62 @@ struct MainWindowShellTests {
     #expect(window.standardWindowButton(.zoomButton)?.isEnabled == false)
   }
 
+  @Test("Main window sets a localized title and updates it on language changes")
+  @MainActor
+  func localizedMainWindowTitle() throws {
+    let localization = makeTestLocalization()
+    let controller = MainWindowController(
+      rootView: AnyView(Color.clear),
+      contentSize: CGSize(width: 432, height: 540),
+      localization: localization
+    )
+    let window = try #require(controller.window)
+    #expect(window.title == "Pin Glide")
+
+    localization.setPreference(.chinese)
+    #expect(window.title == "鹊信")
+  }
+
+  @Test("Main window uses native toolbar chrome and keeps traffic lights centered")
+  @MainActor
+  func trafficLightAlignment() throws {
+    let controller = MainWindowController(
+      rootView: AnyView(Color.clear), contentSize: CGSize(width: 432, height: 540))
+    defer { controller.close() }
+    let window = try #require(controller.window)
+    #expect(window.toolbar != nil)
+    #expect(window.toolbarStyle == .unifiedCompact)
+
+    controller.show()
+    window.layoutIfNeeded()
+    func centerFromTop() throws -> CGFloat {
+      let close = try #require(window.standardWindowButton(.closeButton))
+      let rect = close.convert(close.bounds, to: nil)
+      return window.frame.height - rect.midY
+    }
+    func nativeChromeHeight() -> CGFloat {
+      window.frame.height - window.contentLayoutRect.height
+    }
+
+    let initialCenter = try centerFromTop()
+    let initialChrome = nativeChromeHeight()
+    #expect(initialChrome > 32)
+    #expect(abs(initialCenter - initialChrome / 2) < 1)
+
+    controller.setContentSize(CGSize(width: 396, height: 560))
+    window.layoutIfNeeded()
+    let resizedCenter = try centerFromTop()
+    let resizedChrome = nativeChromeHeight()
+    #expect(abs(resizedCenter - resizedChrome / 2) < 1)
+    #expect(abs(resizedCenter - initialCenter) < 1)
+
+    window.orderOut(nil)
+    window.orderFront(nil)
+    window.layoutIfNeeded()
+    let reopenedCenter = try centerFromTop()
+    #expect(abs(reopenedCenter - resizedChrome / 2) < 1)
+  }
+
   @Test("MainRouteCoordinator shows, routes, and closes both window shells")
   func routeCoordinator() {
     let coordinator = MainRouteCoordinator()
