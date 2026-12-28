@@ -109,44 +109,10 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   var isShowingSettingsWindow = false
   var didNotifyBecomeKeyDuringShow = false
   var cleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
+  var departureCleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
   var moveCleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
   var becomeKeyHooks: [(id: UUID, action: @MainActor () -> Void)] = []
   nonisolated(unsafe) private var localizationObserver: NSObjectProtocol?
-
-  public convenience init(
-    tab: SettingsTab = .general,
-    localization: LocalizationController = LocalizationController(),
-    reduceMotion: ReduceMotionObserver = ReduceMotionObserver(),
-    scheduler: any WindowTransitionScheduling = SystemWindowTransitionScheduler(),
-    contentWidth: CGFloat = 484,
-    initialContentHeight: CGFloat? = nil,
-    maximumWindowHeightProvider: (@MainActor () -> CGFloat)? = nil,
-    generalSettings: GeneralSettingsModel? = nil
-  ) {
-    self.init(
-      tab: tab,
-      localization: localization,
-      reduceMotion: reduceMotion,
-      scheduler: scheduler,
-      contentWidth: contentWidth,
-      initialContentHeight: initialContentHeight,
-      maximumWindowHeightProvider: maximumWindowHeightProvider,
-      contentBuilder: { tab in
-        AnyView(SettingsRootView(tab: tab, generalSettings: generalSettings))
-      }
-    )
-    if let generalSettings {
-      addTransientCleanupHook { [weak generalSettings] in
-        generalSettings?.handleTransientCleanup()
-      }
-      addMoveCleanupHook { [weak generalSettings] in
-        generalSettings?.dismissDisplayPicker()
-      }
-      addBecomeKeyHook { [weak generalSettings] in
-        generalSettings?.refreshExternalState()
-      }
-    }
-  }
 
   public init(
     tab: SettingsTab = .general,
@@ -267,6 +233,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   public func selectTab(_ tab: SettingsTab) {
     guard tab != selectedTab else { return }
     broadcastTransientCleanup()
+    broadcastDepartureCleanup()
     selectedTab = tab
     window?.toolbar?.selectedItemIdentifier = tab.toolbarIdentifier
     refreshLocalizedChrome()
@@ -327,7 +294,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
 
   private func makeRootView(for tab: SettingsTab) -> AnyView {
     let reporter: @MainActor @Sendable (CGFloat) -> Void = { [weak self] height in
-      self?.setContentHeight(height)
+      self?.setContentHeight(height, animated: self?.isVisible ?? false)
     }
     return AnyView(
       contentBuilder(tab)

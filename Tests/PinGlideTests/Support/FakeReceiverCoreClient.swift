@@ -37,6 +37,8 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     var startPairingError: CoreError?
     var saveCustomModelError: CoreError?
     var revealError: CoreError?
+    var setExtractionEnabledError: CoreError?
+    var setModelSourceError: CoreError?
     var onSubmit: (@Sendable (ReceiverCoreCommand) -> Void)?
     var onStop: (@Sendable () -> Void)?
     var revealResult = ""
@@ -157,6 +159,16 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
   var revealError: CoreError? {
     get { lock.withLock { $0.revealError } }
     set { lock.withLock { $0.revealError = newValue } }
+  }
+
+  var setExtractionEnabledError: CoreError? {
+    get { lock.withLock { $0.setExtractionEnabledError } }
+    set { lock.withLock { $0.setExtractionEnabledError = newValue } }
+  }
+
+  var setModelSourceError: CoreError? {
+    get { lock.withLock { $0.setModelSourceError } }
+    set { lock.withLock { $0.setModelSourceError = newValue } }
   }
 
   var revealResult: String {

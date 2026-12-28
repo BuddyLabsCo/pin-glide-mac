@@ -24,6 +24,11 @@ let localizationCatalogBaseEntries: [LocalizedCopyEntry] =
       zhHans: "API Key",
     ),
     LocalizedCopyEntry(
+      key: "ai.api_key.placeholder",
+      en: "Enter API Key",
+      zhHans: "输入密钥",
+    ),
+    LocalizedCopyEntry(
       key: "ai.base_url",
       en: "Base URL",
       zhHans: "Base URL",

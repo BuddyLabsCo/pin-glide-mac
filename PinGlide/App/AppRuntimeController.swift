@@ -191,6 +191,7 @@ final class AppRuntimeController {
     dependencies.environment.mainMenu = nil
     dependencies.environment.windowsMenu = nil
     storedCoordinator?.settingsWindowController.broadcastTransientCleanup()
+    storedCoordinator?.settingsWindowController.broadcastDepartureCleanup()
     dependencies.onTeardownHotkeysAndPanels()
     if let activityToken {
       dependencies.environment.endActivity(activityToken)
@@ -260,7 +261,8 @@ extension AppRuntimeController {
       client: core.client,
       reception: startupReception,
       attachCoreEventHandler: false,
-      generalSettings: generalSettings
+      generalSettings: generalSettings,
+      aiExtractionSettings: AIExtractionSettingsModel(client: core.client)
     )
     startupReception = nil
     return coordinator

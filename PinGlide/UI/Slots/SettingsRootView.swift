@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsRootView: View {
   let tab: SettingsTab
   var generalSettings: GeneralSettingsModel?
+  var aiExtractionSettings: AIExtractionSettingsModel?
 
   var body: some View {
     content
@@ -17,7 +18,7 @@ struct SettingsRootView: View {
     case .general:
       SettingsGeneralSlot(model: generalSettings)
     case .aiExtraction:
-      SettingsAIExtractionSlot()
+      SettingsAIExtractionSlot(model: aiExtractionSettings)
     }
   }
 }
