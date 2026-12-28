@@ -215,6 +215,45 @@ test("installTool downloads, verifies SHA-256, copies executable and XcodeGen sh
     assert.equal(fetchCount, 2);
     assert.equal(existsSync(staleShare), false);
     assert.equal(readFileSync(join(binDir, "xcodegen"), "utf8"), "#!/bin/sh\necho xcodegen\n");
+    const shareFile = join(
+      stage,
+      "quality-tools",
+      "share",
+      "xcodegen",
+      "SettingPresets",
+      "base.yml",
+    );
+    const executableBeforeShareTamper = readFileSync(join(binDir, "xcodegen"));
+    writeFileSync(shareFile, "tampered share\n");
+    const shareRepaired = await installTool({
+      toolName: "xcodegen",
+      lock: fixture,
+      platform: "darwin",
+      arch: "arm64",
+      binDir,
+      githubPath,
+      fetchImpl,
+      extract,
+    });
+    assert.equal(shareRepaired.installed, true);
+    assert.equal(fetchCount, 3);
+    assert.equal(readFileSync(shareFile, "utf8"), "name: base\n");
+    assert.deepEqual(readFileSync(join(binDir, "xcodegen")), executableBeforeShareTamper);
+
+    rmSync(shareFile);
+    const deletedShareRepaired = await installTool({
+      toolName: "xcodegen",
+      lock: fixture,
+      platform: "darwin",
+      arch: "arm64",
+      binDir,
+      githubPath,
+      fetchImpl,
+      extract,
+    });
+    assert.equal(deletedShareRepaired.installed, true);
+    assert.equal(fetchCount, 4);
+    assert.equal(readFileSync(shareFile, "utf8"), "name: base\n");
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }

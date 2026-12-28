@@ -121,7 +121,7 @@ test("local mode prefers 26.x, accepts 27.x with a notice, and rejects older Xco
   );
 });
 
-test("CLI exports DEVELOPER_DIR to stdout and GITHUB_ENV respecting CI=true strict mode", () => {
+test("CLI exports DEVELOPER_DIR to stdout and GITHUB_ENV with --strict", () => {
   const dir = mkdtempSync(join(tmpdir(), "pin-glide-xcode-cli-"));
   try {
     const apps = join(dir, "Applications");

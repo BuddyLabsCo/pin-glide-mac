@@ -423,7 +423,21 @@ test("parseCliArgs parses modes, root, bin dir, and result bundle", () => {
 
 test("repository project.yml PinGlide test scheme includes both hosted test targets", () => {
   const project = readFileSync(new URL("../../project.yml", import.meta.url), "utf8");
-  assert.match(project, /PinGlideTests/);
-  assert.match(project, /PinGlideFFISmokeTests/);
-  assert.match(project, /schemes:\n\s+PinGlide:/);
+  const lines = project.split("\n");
+  const schemesLine = lines.indexOf("schemes:");
+  assert.notEqual(schemesLine, -1, "project.yml is missing a top-level schemes section");
+  const pinGlideLine = lines.findIndex((line, index) => index > schemesLine && line === "  PinGlide:");
+  assert.notEqual(pinGlideLine, -1, "schemes section is missing PinGlide");
+  const testLine = lines.findIndex((line, index) => index > pinGlideLine && line === "    test:");
+  assert.notEqual(testLine, -1, "PinGlide scheme is missing a test block");
+  const testLines = [];
+  for (let index = testLine + 1; index < lines.length; index += 1) {
+    if (/^ {0,4}\S/.test(lines[index])) break;
+    testLines.push(lines[index]);
+  }
+  const testBlock = testLines.join("\n");
+  assert.match(testBlock, /^      config: Debug$/m);
+  assert.match(testBlock, /^      targets:\n/m);
+  assert.match(testBlock, /^        - name: PinGlideTests$/m);
+  assert.match(testBlock, /^        - name: PinGlideFFISmokeTests$/m);
 });
