@@ -83,8 +83,20 @@ public enum PinGlideColor {
   }
 
   public static func brandNSColor(for appearance: NSAppearance) -> NSColor {
+    resolvedNSColor(light: 0x006B60, dark: 0x138A7C, appearance: appearance)
+  }
+
+  public static func textPrimaryNSColor() -> NSColor {
+    NSColor(name: nil) { appearance in
+      resolvedNSColor(light: 0x172724, dark: 0xEEF6F4, appearance: appearance)
+    }
+  }
+
+  private static func resolvedNSColor(
+    light: UInt32, dark: UInt32, appearance: NSAppearance
+  ) -> NSColor {
     let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    return makeColor(hex: isDark ? 0x138A7C : 0x006B60, alpha: 1)
+    return makeColor(hex: isDark ? dark : light, alpha: 1)
   }
 
   private static func makeColor(hex: UInt32, alpha: CGFloat) -> NSColor {

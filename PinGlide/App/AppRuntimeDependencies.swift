@@ -47,6 +47,7 @@ struct AppRuntimeDependencies {
     SystemClipboardPasteboard()
   }
   var shortcutTimerScheduler: any RetryScheduling = TaskRetryScheduler()
+  var makePopupRuntime: @MainActor () -> PopupRuntime = PopupRuntime.live
   var appNotificationCenter: NotificationCenter = .default
   var onClosePopupsForLock: @MainActor () -> Void = {}
   var onTeardownHotkeysAndPanels: @MainActor () -> Void = {}
