@@ -195,7 +195,7 @@ struct GeneralSettingsLanguageLoginTests {
     #expect(fixture.model.loginItemErrorKey == "login_items.error.update_failed")
   }
 
-  @Test("Refresh clears stale language and display errors and reconnect status")
+  @Test("Refresh clears stale language and display errors")
   func refreshClearsStaleErrors() throws {
     let corrupt = Data("{broken".utf8)
     let fixture = try GeneralSettingsFixture(rawSettingsData: corrupt)

@@ -6,7 +6,7 @@ import Testing
 
 @Suite("Floating display picker")
 @MainActor
-struct DisplayPickerAndOverlayTests {
+struct DisplayPickerTests {
   private let anchor = CGRect(x: 300, y: 300, width: 176, height: 28)
   private let visibleFrame = CGRect(x: 0, y: 0, width: 1_440, height: 900)
 
@@ -201,12 +201,22 @@ struct DisplayPickerAndOverlayTests {
   @Test("Local mouse events pass inside clicks, consume anchor clicks, and dismiss outside")
   func localMouseEvents() throws {
     var dismissCalls = 0
+    let host = NSWindow(
+      contentRect: NSRect(x: 300, y: 300, width: 300, height: 300),
+      styleMask: [.titled, .closable],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    defer { host.close() }
+    host.setFrame(NSRect(x: 300, y: 300, width: 300, height: 300), display: false)
+    let anchorRect = host.convertToScreen(NSRect(x: 0, y: 0, width: 176, height: 28))
     let controller = DisplayPickerPanelController(
       installsEventMonitors: false,
       presentPanel: { _ in },
       hidePanel: { _ in }
     )
-    let anchorRect = CGRect(x: 300, y: 300, width: 176, height: 28)
+    defer { controller.dismiss() }
     controller.present(
       DisplayPickerRequest(
         anchorRect: anchorRect,
@@ -218,18 +228,6 @@ struct DisplayPickerAndOverlayTests {
       onDismiss: { dismissCalls += 1 }
     )
     let panel = try #require(controller.panel)
-    let host = NSWindow(
-      contentRect: NSRect(x: 300, y: 300, width: 300, height: 300),
-      styleMask: [.titled, .closable],
-      backing: .buffered,
-      defer: false
-    )
-    host.isReleasedWhenClosed = false
-    defer {
-      host.close()
-      controller.dismiss()
-    }
-    host.setFrame(NSRect(x: 300, y: 300, width: 300, height: 300), display: false)
 
     func mouseEvent(window: NSWindow, location: NSPoint) throws -> NSEvent {
       try #require(

@@ -19,7 +19,7 @@ extension SettingsWindowController {
   }
 
   public func windowWillMove(_ notification: Notification) {
-    broadcastTransientCleanup()
+    broadcastMoveCleanup()
   }
 
   public func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {

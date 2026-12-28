@@ -109,6 +109,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   var isShowingSettingsWindow = false
   var didNotifyBecomeKeyDuringShow = false
   var cleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
+  var moveCleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
   var becomeKeyHooks: [(id: UUID, action: @MainActor () -> Void)] = []
   nonisolated(unsafe) private var localizationObserver: NSObjectProtocol?
 
@@ -137,6 +138,9 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     if let generalSettings {
       addTransientCleanupHook { [weak generalSettings] in
         generalSettings?.handleTransientCleanup()
+      }
+      addMoveCleanupHook { [weak generalSettings] in
+        generalSettings?.dismissDisplayPicker()
       }
       addBecomeKeyHook { [weak generalSettings] in
         generalSettings?.refreshExternalState()
@@ -241,14 +245,21 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   }
 
   public func show() {
+    let wasKey = window?.isKeyWindow ?? false
+    presentWindow(wasKey: wasKey) {
+      showWindow(nil)
+      window?.makeKeyAndOrderFront(nil)
+      window?.makeFirstResponder(nil)
+    }
+  }
+
+  func presentWindow(wasKey: Bool, display: @MainActor () -> Void) {
     isClosing = false
-    showWindow(nil)
     didNotifyBecomeKeyDuringShow = false
     isShowingSettingsWindow = true
-    window?.makeKeyAndOrderFront(nil)
-    window?.makeFirstResponder(nil)
-    isShowingSettingsWindow = false
-    if !didNotifyBecomeKeyDuringShow {
+    defer { isShowingSettingsWindow = false }
+    display()
+    if !wasKey && !didNotifyBecomeKeyDuringShow {
       broadcastBecomeKey()
     }
   }

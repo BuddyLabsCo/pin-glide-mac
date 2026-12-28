@@ -20,6 +20,24 @@ extension SettingsWindowController {
   }
 
   @discardableResult
+  public func addMoveCleanupHook(_ action: @escaping @MainActor () -> Void) -> UUID {
+    let id = UUID()
+    moveCleanupHooks.append((id: id, action: action))
+    return id
+  }
+
+  public func removeMoveCleanupHook(_ id: UUID) {
+    moveCleanupHooks.removeAll { $0.id == id }
+  }
+
+  public func broadcastMoveCleanup() {
+    let hooks = moveCleanupHooks
+    for hook in hooks {
+      hook.action()
+    }
+  }
+
+  @discardableResult
   public func addBecomeKeyHook(_ action: @escaping @MainActor () -> Void) -> UUID {
     let id = UUID()
     becomeKeyHooks.append((id: id, action: action))

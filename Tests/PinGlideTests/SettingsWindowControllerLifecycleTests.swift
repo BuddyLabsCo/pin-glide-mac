@@ -50,15 +50,12 @@ struct SettingsWindowControllerLifecycleTests {
     controller.show()
     #expect(recorder.labels == ["key", "key"])
 
-    controller.show()
-    #expect(recorder.labels == ["key", "key", "key"])
-
     controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
     controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
-    #expect(recorder.labels == ["key", "key", "key", "key"])
+    #expect(recorder.labels == ["key", "key", "key"])
   }
 
-  @Test("resigning key and moving the window broadcast transient cleanup hooks")
+  @Test("resigning key broadcasts transient cleanup and moving broadcasts move cleanup")
   func resignKeyAndMoveCleanup() {
     let controller = SettingsWindowController(
       localization: makeLifecycleLocalization(),
@@ -71,11 +68,15 @@ struct SettingsWindowControllerLifecycleTests {
     controller.addTransientCleanupHook {
       recorder.record("cleanup")
     }
+    controller.addMoveCleanupHook {
+      recorder.record("move")
+    }
 
     controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+    #expect(recorder.labels == ["cleanup"])
     controller.windowWillMove(Notification(name: NSWindow.willMoveNotification))
 
-    #expect(recorder.labels == ["cleanup", "cleanup"])
+    #expect(recorder.labels == ["cleanup", "move"])
   }
 
   @Test("General settings picker tears down on resign key, tab switch, and close")
