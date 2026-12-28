@@ -7,6 +7,18 @@ extension SettingsWindowController {
     onClose?()
   }
 
+  public func windowDidBecomeKey(_ notification: Notification) {
+    broadcastBecomeKey()
+  }
+
+  public func windowDidResignKey(_ notification: Notification) {
+    broadcastTransientCleanup()
+  }
+
+  public func windowWillMove(_ notification: Notification) {
+    broadcastTransientCleanup()
+  }
+
   public func windowShouldZoom(_ window: NSWindow, toFrame newFrame: NSRect) -> Bool {
     false
   }

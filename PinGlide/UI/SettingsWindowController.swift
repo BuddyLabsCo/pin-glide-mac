@@ -106,7 +106,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   private let scheduler: any WindowTransitionScheduling
   private let maximumWindowHeightProvider: @MainActor () -> CGFloat
   private var transitionGeneration = 0
-  private var cleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
+  var cleanupHooks: [(id: UUID, action: @MainActor () -> Void)] = []
+  var becomeKeyHooks: [(id: UUID, action: @MainActor () -> Void)] = []
   nonisolated(unsafe) private var localizationObserver: NSObjectProtocol?
 
   public convenience init(
@@ -118,7 +119,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     initialContentHeight: CGFloat? = nil,
     maximumWindowHeightProvider: @escaping @MainActor () -> CGFloat = {
       NSScreen.main?.visibleFrame.height ?? 900
-    }
+    },
+    generalSettings: GeneralSettingsModel? = nil
   ) {
     self.init(
       tab: tab,
@@ -129,9 +131,17 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
       initialContentHeight: initialContentHeight,
       maximumWindowHeightProvider: maximumWindowHeightProvider,
       contentBuilder: { tab in
-        AnyView(SettingsRootView(tab: tab))
+        AnyView(SettingsRootView(tab: tab, generalSettings: generalSettings))
       }
     )
+    if let generalSettings {
+      addTransientCleanupHook { [weak generalSettings] in
+        generalSettings?.dismissDisplayPicker()
+      }
+      addBecomeKeyHook { [weak generalSettings] in
+        generalSettings?.refreshExternalState()
+      }
+    }
   }
 
   public init(
@@ -236,6 +246,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     isClosing = false
     showWindow(nil)
     window?.makeKeyAndOrderFront(nil)
+    window?.makeFirstResponder(nil)
+    broadcastBecomeKey()
   }
 
   public func selectTab(_ tab: SettingsTab) {
@@ -293,24 +305,6 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
       }
     } else {
       settleTransition(generation: generation)
-    }
-  }
-
-  @discardableResult
-  public func addTransientCleanupHook(_ action: @escaping @MainActor () -> Void) -> UUID {
-    let id = UUID()
-    cleanupHooks.append((id: id, action: action))
-    return id
-  }
-
-  public func removeTransientCleanupHook(_ id: UUID) {
-    cleanupHooks.removeAll { $0.id == id }
-  }
-
-  public func broadcastTransientCleanup() {
-    let hooks = cleanupHooks
-    for hook in hooks {
-      hook.action()
     }
   }
 

@@ -1,7 +1,7 @@
 import Foundation
 import ServiceManagement
 
-enum LoginItemStatus: Equatable, Sendable {
+public enum LoginItemStatus: Equatable, Sendable {
   case notRegistered
   case enabled
   case requiresApproval
@@ -11,6 +11,8 @@ enum LoginItemStatus: Equatable, Sendable {
 protocol LoginItemService: Sendable {
   var status: LoginItemStatus { get }
   func register() throws
+  func unregister() throws
+  @MainActor func openSystemSettingsLoginItems()
 }
 
 struct SystemLoginItemService: LoginItemService {
@@ -26,6 +28,15 @@ struct SystemLoginItemService: LoginItemService {
 
   func register() throws {
     try SMAppService.mainApp.register()
+  }
+
+  func unregister() throws {
+    try SMAppService.mainApp.unregister()
+  }
+
+  @MainActor
+  func openSystemSettingsLoginItems() {
+    SMAppService.openSystemSettingsLoginItems()
   }
 }
 

@@ -255,6 +255,16 @@ let localizationCatalogEntriesPart2: [LocalizedCopyEntry] = [
     zhHans: "秒",
   ),
   LocalizedCopyEntry(
+    key: "settings.popup_duration.error.invalid",
+    en: "Enter a positive whole number of seconds.",
+    zhHans: "请输入正整数秒数。",
+  ),
+  LocalizedCopyEntry(
+    key: "settings.error.save_failed",
+    en: "Save failed. Retry.",
+    zhHans: "保存失败，请重试。",
+  ),
+  LocalizedCopyEntry(
     key: "settings.shortcut.clear",
     en: "Clear",
     zhHans: "清除",

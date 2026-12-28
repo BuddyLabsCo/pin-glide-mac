@@ -120,6 +120,11 @@ let localizationCatalogBaseEntries: [LocalizedCopyEntry] =
       zhHans: "请在“系统设置 › 通用 › 登录项与扩展”中允许鹊信在后台运行。",
     ),
     LocalizedCopyEntry(
+      key: "login_items.error.update_failed",
+      en: "Could not update Launch at login. Try again.",
+      zhHans: "无法更新登录项状态，请重试。",
+    ),
+    LocalizedCopyEntry(
       key: "login_items.open_settings",
       en: "Open Login Items Settings",
       zhHans: "打开登录项设置",
