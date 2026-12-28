@@ -129,6 +129,53 @@ public enum ShortcutFormatter {
     modifierSymbols(chord.modifiers) + keyGlyph(forKeyCode: chord.keyCode)
   }
 
+  /// Lowercased menu key equivalent for a hardware key code under the ASCII layout.
+  @MainActor
+  public static func keyEquivalent(forKeyCode keyCode: UInt32) -> String? {
+    if let special = menuKeyEquivalents[keyCode] {
+      return special
+    }
+    return translateWithCurrentLayout(keyCode: keyCode)?.lowercased()
+  }
+
+  private static let menuKeyEquivalents: [UInt32: String] = [
+    UInt32(kVK_Return): "\r",
+    UInt32(kVK_Tab): "\t",
+    UInt32(kVK_Space): " ",
+    UInt32(kVK_Delete): "\u{8}",
+    UInt32(kVK_Escape): "\u{1b}",
+    UInt32(kVK_ForwardDelete): "\u{F728}",
+    UInt32(kVK_LeftArrow): "\u{F702}",
+    UInt32(kVK_RightArrow): "\u{F703}",
+    UInt32(kVK_DownArrow): "\u{F701}",
+    UInt32(kVK_UpArrow): "\u{F700}",
+    UInt32(kVK_Home): "\u{F729}",
+    UInt32(kVK_End): "\u{F72B}",
+    UInt32(kVK_PageUp): "\u{F72C}",
+    UInt32(kVK_PageDown): "\u{F72D}",
+    UInt32(kVK_Help): "\u{F746}",
+    UInt32(kVK_F1): "\u{F704}",
+    UInt32(kVK_F2): "\u{F705}",
+    UInt32(kVK_F3): "\u{F706}",
+    UInt32(kVK_F4): "\u{F707}",
+    UInt32(kVK_F5): "\u{F708}",
+    UInt32(kVK_F6): "\u{F709}",
+    UInt32(kVK_F7): "\u{F70A}",
+    UInt32(kVK_F8): "\u{F70B}",
+    UInt32(kVK_F9): "\u{F70C}",
+    UInt32(kVK_F10): "\u{F70D}",
+    UInt32(kVK_F11): "\u{F70E}",
+    UInt32(kVK_F12): "\u{F70F}",
+    UInt32(kVK_F13): "\u{F710}",
+    UInt32(kVK_F14): "\u{F711}",
+    UInt32(kVK_F15): "\u{F712}",
+    UInt32(kVK_F16): "\u{F713}",
+    UInt32(kVK_F17): "\u{F714}",
+    UInt32(kVK_F18): "\u{F715}",
+    UInt32(kVK_F19): "\u{F716}",
+    UInt32(kVK_F20): "\u{F717}",
+  ]
+
   @MainActor
   private static func translateWithCurrentLayout(keyCode: UInt32) -> String? {
     guard let virtualKeyCode = UInt16(exactly: keyCode) else { return nil }

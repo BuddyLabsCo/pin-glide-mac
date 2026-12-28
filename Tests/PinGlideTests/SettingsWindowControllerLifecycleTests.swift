@@ -94,6 +94,7 @@ struct SettingsWindowControllerLifecycleTests {
       displayTopologyProvider: { makeTestTopology(count: 2) },
       overlayPresenter: overlay,
       pickerPresenter: picker,
+      shortcuts: makeDefaultShortcutServices(store: store),
       notificationCenter: NotificationCenter()
     )
     let controller = SettingsWindowController(
@@ -139,6 +140,7 @@ struct SettingsWindowControllerLifecycleTests {
       displayTopologyProvider: { makeTestTopology(count: 1) },
       overlayPresenter: SpyDisplayOverlayPresenter(),
       pickerPresenter: SpyDisplayPickerPresenter(),
+      shortcuts: makeDefaultShortcutServices(store: store),
       notificationCenter: NotificationCenter()
     )
     let controller = SettingsWindowController(

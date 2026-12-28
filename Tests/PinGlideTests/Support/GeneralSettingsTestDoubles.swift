@@ -102,6 +102,15 @@ final class GeneralSettingsFixture {
   let picker = SpyDisplayPickerPresenter()
   let notifications = NotificationCenter()
   let topologyBox: GeneralSettingsTopologyBox
+  let hotKeyRegistrar: FakeHotKeyRegistrar
+  let symbolicHotKeys: FakeSymbolicHotKeyProvider
+  let mainMenuShortcuts: FakeMainMenuShortcutProvider
+  let localKeyMonitor: FakeLocalKeyEventMonitor
+  let secureEventInput: FakeSecureEventInputChecker
+  let clipboard: RecordingClipboardPasteboard
+  let shortcutScheduler: ManualRetryScheduler
+  let sessionState: SessionStateProvider
+  let hotKeyController: GlobalHotKeyController
   let model: GeneralSettingsModel
 
   init(
@@ -109,7 +118,8 @@ final class GeneralSettingsFixture {
     rawSettingsData: Data? = nil,
     loginStatus: LoginItemStatus = .notRegistered,
     topology: DisplayTopology = makeTestTopology(count: 4),
-    preferredLanguages: [String] = ["en-US"]
+    preferredLanguages: [String] = ["en-US"],
+    keyEquivalentResolver: (@MainActor (UInt32) -> String?)? = nil
   ) throws {
     directory = try makeTemporaryDirectory(prefix: "pinglide-general-settings")
     store = HostSettingsStore(directory: directory)
@@ -127,6 +137,23 @@ final class GeneralSettingsFixture {
     )
     loginService = FakeLoginItemService(status: loginStatus)
     topologyBox = GeneralSettingsTopologyBox(topology)
+    hotKeyRegistrar = FakeHotKeyRegistrar()
+    symbolicHotKeys = FakeSymbolicHotKeyProvider()
+    mainMenuShortcuts = FakeMainMenuShortcutProvider()
+    localKeyMonitor = FakeLocalKeyEventMonitor()
+    secureEventInput = FakeSecureEventInputChecker()
+    clipboard = RecordingClipboardPasteboard()
+    shortcutScheduler = ManualRetryScheduler()
+    sessionState = SessionStateProvider()
+    hotKeyController = GlobalHotKeyController(
+      settingsStore: store,
+      registrar: hotKeyRegistrar,
+      sessionState: sessionState,
+      latestOtpProvider: { nil },
+      clipboardWriter: OtpClipboardWriter(sessionState: sessionState, pasteboard: clipboard),
+      secureEventInputChecker: secureEventInput
+    )
+    hotKeyController.restoreSavedShortcut()
     model = GeneralSettingsModel(
       settingsStore: store,
       localization: localization,
@@ -134,6 +161,16 @@ final class GeneralSettingsFixture {
       displayTopologyProvider: { [topologyBox] in topologyBox.topology },
       overlayPresenter: overlay,
       pickerPresenter: picker,
+      shortcuts: ShortcutServices(
+        hotKeyController: hotKeyController,
+        eventMonitor: localKeyMonitor,
+        symbolicHotKeyProvider: symbolicHotKeys,
+        mainMenuShortcutProvider: mainMenuShortcuts,
+        keyEquivalentResolver: { keyCode in
+          keyEquivalentResolver?(keyCode) ?? ShortcutFormatter.keyEquivalent(forKeyCode: keyCode)
+        },
+        timerScheduler: shortcutScheduler
+      ),
       notificationCenter: notifications
     )
   }

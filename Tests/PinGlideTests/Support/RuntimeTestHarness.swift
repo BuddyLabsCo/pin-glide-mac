@@ -28,6 +28,13 @@ final class RuntimeHarness {
   let overlayPresenter = SpyDisplayOverlayPresenter()
   let pickerPresenter = SpyDisplayPickerPresenter()
   let appNotificationCenter = NotificationCenter()
+  let hotKeyRegistrar = FakeHotKeyRegistrar()
+  let localKeyEventMonitor = FakeLocalKeyEventMonitor()
+  let symbolicHotKeyProvider = FakeSymbolicHotKeyProvider()
+  let mainMenuShortcutProvider = FakeMainMenuShortcutProvider()
+  let secureEventInput = FakeSecureEventInputChecker()
+  let clipboardPasteboard = RecordingClipboardPasteboard()
+  let shortcutTimerScheduler = ManualRetryScheduler()
 
   var sessionUnlocked: Bool? = true
   var launchMode: LaunchMode = .silentLogin
@@ -117,6 +124,13 @@ final class RuntimeHarness {
       displayTopologyProvider: { [topology] in topology },
       makeDisplayOverlayPresenter: { [overlayPresenter] in overlayPresenter },
       makeDisplayPickerPresenter: { [pickerPresenter] in pickerPresenter },
+      makeHotKeyRegistrar: { [hotKeyRegistrar] in hotKeyRegistrar },
+      makeLocalKeyEventMonitor: { [localKeyEventMonitor] in localKeyEventMonitor },
+      symbolicHotKeyProvider: symbolicHotKeyProvider,
+      mainMenuShortcutProvider: mainMenuShortcutProvider,
+      secureEventInputChecker: secureEventInput,
+      makeClipboardPasteboard: { [clipboardPasteboard] in clipboardPasteboard },
+      shortcutTimerScheduler: shortcutTimerScheduler,
       appNotificationCenter: appNotificationCenter,
       onClosePopupsForLock: { [self] in onClosePopupsCount += 1 },
       onTeardownHotkeysAndPanels: { [self] in
@@ -163,6 +177,12 @@ final class SecondaryEnvironment {
     let notifications = NotificationRecorder()
     let coreCreations = CounterBox()
     let events = OrderRecorder()
+    let registrar = FakeHotKeyRegistrar()
+    let monitor = FakeLocalKeyEventMonitor()
+    let symbolicProvider = FakeSymbolicHotKeyProvider()
+    let mainMenuProvider = FakeMainMenuShortcutProvider()
+    let secureInput = FakeSecureEventInputChecker()
+    let pasteboard = RecordingClipboardPasteboard()
     let store = HostSettingsStore(paths: paths)
     let localization = LocalizationController(
       preference: .english,
@@ -201,6 +221,13 @@ final class SecondaryEnvironment {
         )
       },
       makeStatusItemHost: { statusHost },
+      makeHotKeyRegistrar: { registrar },
+      makeLocalKeyEventMonitor: { monitor },
+      symbolicHotKeyProvider: symbolicProvider,
+      mainMenuShortcutProvider: mainMenuProvider,
+      secureEventInputChecker: secureInput,
+      makeClipboardPasteboard: { pasteboard },
+      shortcutTimerScheduler: ManualRetryScheduler(),
       onClosePopupsForLock: {},
       onTeardownHotkeysAndPanels: {},
       flushBeforeExit: { events.record("flush") },
