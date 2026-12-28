@@ -40,6 +40,19 @@ struct SystemLoginItemService: LoginItemService {
   }
 }
 
+extension LoginItemService {
+  /// Calls `register()` and returns the authoritative post-call status.
+  func registerAndInspectStatus() -> LoginItemStatus {
+    do {
+      try register()
+    } catch {
+      // SMAppService reports already-registered and user-denied as errors;
+      // the post-call status below is authoritative.
+    }
+    return status
+  }
+}
+
 final class LoginItemAutoRegistrar: Sendable {
   private let store: HostSettingsStore
   private let service: any LoginItemService
@@ -63,13 +76,7 @@ final class LoginItemAutoRegistrar: Sendable {
     let result = store.load()
     guard result.state == .missing || result.state == .valid else { return }
     guard !result.settings.launchAtLoginInitialized else { return }
-    do {
-      try service.register()
-    } catch {
-      // SMAppService reports already-registered and launch-denied-by-user as errors;
-      // the post-call status below is authoritative.
-    }
-    let status = service.status
+    let status = service.registerAndInspectStatus()
     guard status == .enabled || status == .requiresApproval else { return }
     try? store.update { $0.launchAtLoginInitialized = true }
   }

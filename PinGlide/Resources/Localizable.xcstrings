@@ -1231,7 +1231,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enter a positive whole number of seconds."
+            "value": "Enter a positive whole number."
           }
         },
         "zh-Hans": {

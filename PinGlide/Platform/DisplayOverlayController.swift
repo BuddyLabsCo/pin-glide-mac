@@ -1,11 +1,11 @@
 import AppKit
 import CoreText
-import SwiftUI
 
 public enum DisplayOverlayGeometry {
   public static let offsetFromVisibleFrame: CGFloat = 48
-  public static let shadowInset: CGFloat = 12
-  public static let badgeSize = CGSize(width: 96, height: 112)
+  public static let shadowInset: CGFloat = 32
+  public static let fontSize: CGFloat = 92
+  public static let strokeWidthPercent: CGFloat = 4.5
 
   public static func glyphOrigin(for entry: DisplayTopology.Entry) -> CGPoint {
     CGPoint(
@@ -14,13 +14,27 @@ public enum DisplayOverlayGeometry {
     )
   }
 
+  public static func font() -> NSFont {
+    NSFont.systemFont(ofSize: fontSize, weight: .heavy)
+  }
+
+  public static func glyphBounds(for number: Int) -> CGRect {
+    let line = CTLineCreateWithAttributedString(
+      NSAttributedString(
+        string: String(number),
+        attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font() as CTFont]
+      ))
+    return CTLineGetBoundsWithOptions(line, [.useGlyphPathBounds])
+  }
+
   public static func panelFrame(for entry: DisplayTopology.Entry) -> NSRect {
     let origin = glyphOrigin(for: entry)
+    let bounds = glyphBounds(for: entry.number)
     return NSRect(
       x: origin.x - shadowInset,
       y: origin.y - shadowInset,
-      width: badgeSize.width + shadowInset * 2,
-      height: badgeSize.height + shadowInset * 2
+      width: ceil(bounds.width) + shadowInset * 2,
+      height: ceil(bounds.height) + shadowInset * 2
     )
   }
 }
@@ -118,24 +132,34 @@ final class DisplayNumberBadgeView: NSView {
 
   override func draw(_ dirtyRect: NSRect) {
     guard let context = NSGraphicsContext.current?.cgContext else { return }
-    let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-    let brand =
-      isDark
-      ? NSColor(srgbRed: 0x13 / 255.0, green: 0x8A / 255.0, blue: 0x7C / 255.0, alpha: 1)
-      : NSColor(srgbRed: 0x00 / 255.0, green: 0x6B / 255.0, blue: 0x60 / 255.0, alpha: 1)
-    let font = NSFont.systemFont(ofSize: 92, weight: .heavy)
-    let attributes: [CFString: Any] = [
-      kCTFontAttributeName: font as CTFont,
-      kCTForegroundColorAttributeName: brand.cgColor,
-      kCTStrokeColorAttributeName: NSColor.white.cgColor,
-      kCTStrokeWidthAttributeName: NSNumber(value: -4.5),
-    ]
-    let string = NSAttributedString(
-      string: String(number),
-      attributes: attributes as [NSAttributedString.Key: Any]
+    let bounds = DisplayOverlayGeometry.glyphBounds(for: number)
+    let font = DisplayOverlayGeometry.font()
+    let fontKey = NSAttributedString.Key(kCTFontAttributeName as String)
+    let foregroundKey = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
+    let strokeColorKey = NSAttributedString.Key(kCTStrokeColorAttributeName as String)
+    let strokeWidthKey = NSAttributedString.Key(kCTStrokeWidthAttributeName as String)
+    let strokeLine = CTLineCreateWithAttributedString(
+      NSAttributedString(
+        string: String(number),
+        attributes: [
+          fontKey: font as CTFont,
+          foregroundKey: NSColor.clear.cgColor,
+          strokeColorKey: NSColor.white.cgColor,
+          strokeWidthKey: NSNumber(value: DisplayOverlayGeometry.strokeWidthPercent),
+        ]
+      ))
+    let fillLine = CTLineCreateWithAttributedString(
+      NSAttributedString(
+        string: String(number),
+        attributes: [
+          fontKey: font as CTFont,
+          foregroundKey: PinGlideColor.brandNSColor(for: effectiveAppearance).cgColor,
+        ]
+      ))
+    let textOrigin = CGPoint(
+      x: DisplayOverlayGeometry.shadowInset - bounds.minX,
+      y: DisplayOverlayGeometry.shadowInset - bounds.minY
     )
-    let line = CTLineCreateWithAttributedString(string)
-    let bounds = CTLineGetBoundsWithOptions(line, [.useGlyphPathBounds])
 
     context.saveGState()
     context.setShadow(
@@ -143,11 +167,12 @@ final class DisplayNumberBadgeView: NSView {
       blur: 16,
       color: NSColor.black.withAlphaComponent(0.28).cgColor
     )
-    context.textPosition = CGPoint(
-      x: DisplayOverlayGeometry.shadowInset - bounds.minX,
-      y: DisplayOverlayGeometry.shadowInset - bounds.minY
-    )
-    CTLineDraw(line, context)
+    context.beginTransparencyLayer(auxiliaryInfo: nil)
+    context.textPosition = textOrigin
+    CTLineDraw(strokeLine, context)
+    context.textPosition = textOrigin
+    CTLineDraw(fillLine, context)
+    context.endTransparencyLayer()
     context.restoreGState()
   }
 }

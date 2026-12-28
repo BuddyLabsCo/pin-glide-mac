@@ -35,6 +35,9 @@ private struct GeneralSettingsContent: View {
         model.commitPopupDuration()
       }
     }
+    .onDisappear {
+      model.commitPopupDuration()
+    }
   }
 
   private var languageLoginCard: some View {
@@ -60,7 +63,7 @@ private struct GeneralSettingsContent: View {
             }
             .labelsHidden()
             .pickerStyle(.menu)
-            .frame(width: 104)
+            .fixedSize()
             .id(model.languageControlRevision)
           }
           if let errorKey = model.languageErrorKey {
@@ -120,39 +123,33 @@ private struct GeneralSettingsContent: View {
   private var shortcutCard: some View {
     SettingsSectionCard {
       SettingsRow(showsDivider: false) {
-        VStack(alignment: .leading, spacing: 6) {
-          SettingsRowMain {
-            Text(localization.localized("settings.shortcut.label"))
-          } control: {
-            HStack(spacing: 7) {
-              Text(shortcutDisplayText)
-                .font(.system(size: 13, weight: model.shortcut == nil ? .regular : .semibold))
-                .foregroundStyle(
-                  model.shortcut == nil
-                    ? PinGlideColor.textTertiary : PinGlideColor.textPrimary
-                )
-                .frame(minWidth: 96, minHeight: 28)
-                .padding(.horizontal, 10)
-                .background(
-                  RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(PinGlideColor.inputBackground)
-                )
-                .overlay(
-                  RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(PinGlideColor.inputBorder, lineWidth: 1)
-                )
-              PinGlideButton(
-                title: localization.localized("settings.shortcut.clear"),
-                kind: .smallSecondary
-              ) {
-                model.clearShortcut()
-              }
-              .disabled(model.shortcut == nil)
-              .opacity(model.shortcut == nil ? 0.48 : 1)
-            }
-          }
-          if let errorKey = model.shortcutErrorKey {
-            SettingsInlineError(message: localization.localized(errorKey))
+        SettingsRowMain {
+          Text(localization.localized("settings.shortcut.label"))
+        } control: {
+          HStack(spacing: 7) {
+            Text(shortcutDisplayText)
+              .font(.system(size: 13, weight: model.shortcut == nil ? .regular : .semibold))
+              .foregroundStyle(
+                model.shortcut == nil
+                  ? PinGlideColor.textTertiary : PinGlideColor.textPrimary
+              )
+              .frame(minWidth: 96, minHeight: 28)
+              .padding(.horizontal, 10)
+              .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                  .fill(PinGlideColor.inputBackground)
+              )
+              .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                  .stroke(PinGlideColor.inputBorder, lineWidth: 1)
+              )
+            // Read-only until shortcut management lands.
+            PinGlideButton(
+              title: localization.localized("settings.shortcut.clear"),
+              kind: .smallSecondary
+            ) {}
+            .disabled(true)
+            .opacity(0.48)
           }
         }
       }
@@ -219,9 +216,9 @@ private struct GeneralSettingsContent: View {
               )
               .pinGlideInput(
                 isInvalid: model.popupDurationErrorKey != nil,
-                isFocused: durationFocused
+                isFocused: durationFocused,
+                font: PinGlideTypography.tabularMonospaced
               )
-              .font(PinGlideTypography.tabularMonospaced)
               .multilineTextAlignment(.trailing)
               .frame(width: 68)
               .focused($durationFocused)
@@ -235,7 +232,6 @@ private struct GeneralSettingsContent: View {
           }
           if let errorKey = model.popupDurationErrorKey {
             SettingsInlineError(message: localization.localized(errorKey))
-              .transition(.opacity)
           }
         }
       }

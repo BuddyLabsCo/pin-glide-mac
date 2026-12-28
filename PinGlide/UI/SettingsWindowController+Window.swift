@@ -8,6 +8,9 @@ extension SettingsWindowController {
   }
 
   public func windowDidBecomeKey(_ notification: Notification) {
+    if isShowingSettingsWindow {
+      didNotifyBecomeKeyDuringShow = true
+    }
     broadcastBecomeKey()
   }
 

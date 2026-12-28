@@ -35,12 +35,14 @@ final class SpyDisplayOverlayPresenter: DisplayOverlayPresenting {
 @MainActor
 final class SpyDisplayPickerPresenter: DisplayPickerPresenting {
   struct Presentation {
-    let anchorRect: CGRect
-    let visibleFrame: CGRect?
-    let options: [DisplayPickerOption]
-    let selectedDisplay: Int32
+    let request: DisplayPickerRequest
     let onSelect: @MainActor (Int32) -> Void
     let onDismiss: @MainActor () -> Void
+
+    var anchorRect: CGRect { request.anchorRect }
+    var visibleFrame: CGRect? { request.screenVisibleFrame }
+    var options: [DisplayPickerOption] { request.options }
+    var selectedDisplay: Int32 { request.selectedDisplay }
   }
 
   private(set) var presentations: [Presentation] = []
@@ -48,24 +50,13 @@ final class SpyDisplayPickerPresenter: DisplayPickerPresenting {
   private(set) var isPresented = false
   private var currentOnDismiss: (@MainActor () -> Void)?
 
-  // swiftlint:disable:next function_parameter_count
   func present(
-    anchorRect: CGRect,
-    screenVisibleFrame: CGRect?,
-    options: [DisplayPickerOption],
-    selectedDisplay: Int32,
+    _ request: DisplayPickerRequest,
     onSelect: @escaping @MainActor (Int32) -> Void,
     onDismiss: @escaping @MainActor () -> Void
   ) {
     presentations.append(
-      Presentation(
-        anchorRect: anchorRect,
-        visibleFrame: screenVisibleFrame,
-        options: options,
-        selectedDisplay: selectedDisplay,
-        onSelect: onSelect,
-        onDismiss: onDismiss
-      ))
+      Presentation(request: request, onSelect: onSelect, onDismiss: onDismiss))
     currentOnDismiss = onDismiss
     isPresented = true
   }

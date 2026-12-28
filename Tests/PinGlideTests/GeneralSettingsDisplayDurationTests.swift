@@ -215,19 +215,47 @@ struct GeneralSettingsDisplayDurationTests {
     #expect(try fixture.rawSettingsFileData() == corrupt)
   }
 
-  @Test("Clearing the saved shortcut persists nil")
-  func clearShortcut() throws {
-    let shortcut = ShortcutChord(
-      keyCode: 9,
-      modifiers: ShortcutModifiers(control: false, option: true, shift: false, command: true)
-    )
-    let fixture = try GeneralSettingsFixture(settings: HostSettings(shortcut: shortcut))
+  @Test("Reselecting the confirmed display skips disk write and clears error")
+  func reselectDisplaySkipsWrite() throws {
+    let corrupt = Data("{broken".utf8)
+    let fixture = try GeneralSettingsFixture()
+    defer { fixture.cleanup() }
+    try fixture.overwriteSettingsFile(with: corrupt)
+
+    fixture.model.toggleDisplayPicker(
+      anchorRect: anchor, screenVisibleFrame: visibleFrame)
+    fixture.picker.simulateSelect(2)
+    #expect(fixture.model.displayErrorKey == "settings.error.save_failed")
+
+    fixture.model.toggleDisplayPicker(
+      anchorRect: anchor, screenVisibleFrame: visibleFrame)
+    fixture.picker.simulateSelect(1)
+
+    #expect(fixture.model.confirmedPopupDisplay == 1)
+    #expect(fixture.model.displayErrorKey == nil)
+    #expect(try fixture.rawSettingsFileData() == corrupt)
+  }
+
+  @Test("Transient cleanup commits pending duration and refresh reconciles draft and errors")
+  func cleanupCommitsAndRefreshReconciles() throws {
+    let fixture = try GeneralSettingsFixture(
+      settings: HostSettings(popupDurationSeconds: "30"))
     defer { fixture.cleanup() }
 
-    #expect(fixture.model.shortcut == shortcut)
-    fixture.model.clearShortcut()
-    #expect(fixture.model.shortcut == nil)
-    #expect(fixture.model.shortcutErrorKey == nil)
-    #expect(fixture.store.load().settings.shortcut == nil)
+    fixture.model.popupDurationDraft = "75"
+    fixture.model.handleTransientCleanup()
+    #expect(fixture.model.confirmedPopupDuration == "75")
+    #expect(fixture.store.load().settings.popupDurationSeconds == "75")
+    #expect(fixture.model.popupDurationErrorKey == nil)
+
+    fixture.model.popupDurationDraft = "0"
+    fixture.model.commitPopupDuration()
+    #expect(fixture.model.popupDurationErrorKey == "settings.popup_duration.error.invalid")
+    #expect(fixture.model.popupDurationDraft == "0")
+
+    fixture.model.refreshExternalState()
+    #expect(fixture.model.popupDurationErrorKey == nil)
+    #expect(fixture.model.popupDurationDraft == "75")
+    #expect(fixture.model.confirmedPopupDuration == "75")
   }
 }

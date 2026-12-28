@@ -22,7 +22,6 @@ public final class GeneralSettingsModel {
   public var popupDurationErrorKey: String?
 
   public private(set) var shortcut: ShortcutChord?
-  public var shortcutErrorKey: String?
 
   @ObservationIgnored private let settingsStore: HostSettingsStore
   @ObservationIgnored private let localization: LocalizationController
@@ -74,7 +73,7 @@ public final class GeneralSettingsModel {
       name: NSApplication.didResignActiveNotification,
       object: nil
     ) { [weak self] in
-      self?.dismissDisplayPicker()
+      self?.handleTransientCleanup()
     }
   }
 
@@ -99,6 +98,10 @@ public final class GeneralSettingsModel {
   public func refreshExternalState() {
     loginItemStatus = loginItemService.status
     loginItemErrorKey = nil
+    languageErrorKey = nil
+    displayErrorKey = nil
+    popupDurationErrorKey = nil
+    popupDurationDraft = confirmedPopupDuration
     topology = displayTopologyProvider()
     dismissDisplayPicker()
   }
@@ -133,7 +136,7 @@ public final class GeneralSettingsModel {
   }
 
   public func displayLabel(for number: Int) -> String {
-    if number > topology.activeCount {
+    if !topology.isAvailable(number) {
       return localization.localizedFormat("settings.popup_display.unavailable", Int32(number))
     }
     if number == 1 {
@@ -159,10 +162,12 @@ public final class GeneralSettingsModel {
     overlayPresenter.show(displays: topology.displays)
     isDisplayPickerOpen = true
     pickerPresenter.present(
-      anchorRect: anchorRect,
-      screenVisibleFrame: screenVisibleFrame,
-      options: options,
-      selectedDisplay: confirmedPopupDisplay,
+      DisplayPickerRequest(
+        anchorRect: anchorRect,
+        screenVisibleFrame: screenVisibleFrame,
+        options: options,
+        selectedDisplay: confirmedPopupDisplay
+      ),
       onSelect: { [weak self] number in
         self?.selectPopupDisplay(number)
       },
@@ -185,6 +190,10 @@ public final class GeneralSettingsModel {
   public func selectPopupDisplay(_ number: Int32) {
     dismissDisplayPicker()
     guard number > 0 else { return }
+    if number == confirmedPopupDisplay {
+      displayErrorKey = nil
+      return
+    }
     do {
       try settingsStore.update { $0.popupDisplay = number }
     } catch {
@@ -194,6 +203,11 @@ public final class GeneralSettingsModel {
     confirmedPopupDisplay =
       HostSettings.normalizedPopupDisplay(number) ?? HostSettings.defaultPopupDisplay
     displayErrorKey = nil
+  }
+
+  public func handleTransientCleanup() {
+    dismissDisplayPicker()
+    commitPopupDuration()
   }
 
   public func handleScreenParametersChanged() {
@@ -222,29 +236,11 @@ public final class GeneralSettingsModel {
     popupDurationDraft = trimmed
     popupDurationErrorKey = nil
   }
-
-  public func clearShortcut() {
-    guard shortcut != nil else { return }
-    do {
-      try settingsStore.update { $0.shortcut = nil }
-    } catch {
-      shortcutErrorKey = "settings.error.save_failed"
-      return
-    }
-    shortcut = nil
-    shortcutErrorKey = nil
-  }
 }
 
 extension GeneralSettingsModel {
   private func enableLaunchAtLogin() {
-    do {
-      try loginItemService.register()
-    } catch {
-      // SMAppService reports already-registered and user-denied as errors;
-      // the post-call status below is authoritative.
-    }
-    let postStatus = loginItemService.status
+    let postStatus = loginItemService.registerAndInspectStatus()
     loginItemStatus = postStatus
     switch postStatus {
     case .enabled, .requiresApproval:
@@ -265,7 +261,7 @@ extension GeneralSettingsModel {
     }
     let postStatus = loginItemService.status
     loginItemStatus = postStatus
-    if postStatus == .notRegistered || !unregisterFailed {
+    if postStatus == .notRegistered || (!unregisterFailed && postStatus != .enabled) {
       loginItemErrorKey = nil
     } else {
       loginItemErrorKey = "login_items.error.update_failed"

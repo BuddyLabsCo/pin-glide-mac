@@ -4,66 +4,11 @@ import Testing
 
 @testable import PinGlide
 
-@Suite("Display overlays and floating picker")
+@Suite("Floating display picker")
 @MainActor
 struct DisplayPickerAndOverlayTests {
   private let anchor = CGRect(x: 300, y: 300, width: 176, height: 28)
   private let visibleFrame = CGRect(x: 0, y: 0, width: 1_440, height: 900)
-
-  @Test("Overlay panels are click-through status-bar badges 48 pt from visibleFrame origin")
-  func overlayPanels() {
-    let topology = makeTestTopology(count: 2)
-    var presented: [NSPanel] = []
-    var dismissed: [NSPanel] = []
-    let controller = DisplayOverlayController(
-      presentPanel: { presented.append($0) },
-      dismissPanel: { dismissed.append($0) }
-    )
-
-    controller.show(displays: topology.displays)
-
-    #expect(controller.presentedPanels.count == 2)
-    #expect(presented.count == 2)
-    for (index, entry) in topology.displays.enumerated() {
-      let panel = controller.presentedPanels[index]
-      #expect(panel.ignoresMouseEvents)
-      #expect(panel.level == .statusBar)
-      #expect(!panel.isOpaque)
-      #expect(panel.backgroundColor == NSColor.clear)
-      #expect(!panel.hidesOnDeactivate)
-      #expect(panel.styleMask.contains(.nonactivatingPanel))
-      #expect(!panel.styleMask.contains(.titled))
-      #expect(
-        panel.collectionBehavior.isSuperset(of: [
-          .canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle,
-        ]))
-      #expect(panel.frame == DisplayOverlayGeometry.panelFrame(for: entry))
-      let glyphOrigin = DisplayOverlayGeometry.glyphOrigin(for: entry)
-      #expect(
-        glyphOrigin
-          == CGPoint(
-            x: entry.visibleFrame.minX + 48,
-            y: entry.visibleFrame.minY + 48
-          ))
-      let badge = panel.contentView as? DisplayNumberBadgeView
-      #expect(badge?.number == entry.number)
-    }
-
-    controller.dismissAll()
-    #expect(controller.presentedPanels.isEmpty)
-    #expect(controller.activeOverlayCount == 0)
-    #expect(dismissed.count == 2)
-    controller.dismissAll()
-    #expect(dismissed.count == 2)
-
-    controller.show(displays: Array(topology.displays.prefix(1)))
-    #expect(controller.activeOverlayCount == 1)
-    controller.show(displays: topology.displays)
-    #expect(controller.presentedPanels.count == 2)
-    #expect(dismissed.count == 3)
-    controller.dismissAll()
-    #expect(dismissed.count == 5)
-  }
 
   @Test("Floating picker caps at three visible rows and flips or clamps on screen")
   func pickerLayout() {
@@ -103,6 +48,25 @@ struct DisplayPickerAndOverlayTests {
       anchorRect: rightAnchor, visibleFrame: nil, optionCount: 4)
     #expect(noScreen.frame.origin.x == 1_350)
     #expect(noScreen.frame.origin.y == 188)
+
+    let tinyVisible = CGRect(x: 0, y: 0, width: 400, height: 100)
+    let tinyAnchor = CGRect(x: 50, y: 50, width: 176, height: 28)
+    let clampedVertical = DisplayPickerLayout.compute(
+      anchorRect: tinyAnchor, visibleFrame: tinyVisible, optionCount: 4)
+    #expect(clampedVertical.frame.origin.y == 0)
+  }
+
+  @Test("Scroll target only set when options exceed three visible rows")
+  func scrollTarget() {
+    let options = (1...4).map {
+      DisplayPickerOption(number: Int32($0), label: "Display \($0)")
+    }
+    #expect(DisplayPickerLayout.scrollTarget(options: options, selectedDisplay: 4) == 4)
+    #expect(DisplayPickerLayout.scrollTarget(options: options, selectedDisplay: 2) == 2)
+    #expect(DisplayPickerLayout.scrollTarget(options: options, selectedDisplay: 5) == nil)
+    #expect(
+      DisplayPickerLayout.scrollTarget(
+        options: Array(options.prefix(3)), selectedDisplay: 2) == nil)
   }
 
   @Test("Picker panel is unclipped nonactivating and removes monitors on dismiss")
@@ -119,10 +83,12 @@ struct DisplayPickerAndOverlayTests {
     }
 
     controller.present(
-      anchorRect: anchor,
-      screenVisibleFrame: visibleFrame,
-      options: options,
-      selectedDisplay: 2,
+      DisplayPickerRequest(
+        anchorRect: anchor,
+        screenVisibleFrame: visibleFrame,
+        options: options,
+        selectedDisplay: 2
+      ),
       onSelect: { _ in },
       onDismiss: { dismissCalls += 1 }
     )
@@ -161,13 +127,15 @@ struct DisplayPickerAndOverlayTests {
     )
 
     controller.present(
-      anchorRect: anchor,
-      screenVisibleFrame: visibleFrame,
-      options: [
-        DisplayPickerOption(number: 1, label: "Display 1"),
-        DisplayPickerOption(number: 2, label: "Display 2"),
-      ],
-      selectedDisplay: 1,
+      DisplayPickerRequest(
+        anchorRect: anchor,
+        screenVisibleFrame: visibleFrame,
+        options: [
+          DisplayPickerOption(number: 1, label: "Display 1"),
+          DisplayPickerOption(number: 2, label: "Display 2"),
+        ],
+        selectedDisplay: 1
+      ),
       onSelect: { events.append("select:\($0)") },
       onDismiss: { events.append("dismiss") }
     )
@@ -186,10 +154,12 @@ struct DisplayPickerAndOverlayTests {
       hidePanel: { _ in }
     )
     controller.present(
-      anchorRect: anchor,
-      screenVisibleFrame: visibleFrame,
-      options: [DisplayPickerOption(number: 1, label: "Display 1")],
-      selectedDisplay: 1,
+      DisplayPickerRequest(
+        anchorRect: anchor,
+        screenVisibleFrame: visibleFrame,
+        options: [DisplayPickerOption(number: 1, label: "Display 1")],
+        selectedDisplay: 1
+      ),
       onSelect: { _ in },
       onDismiss: { dismissCalls += 1 }
     )
@@ -226,5 +196,79 @@ struct DisplayPickerAndOverlayTests {
     #expect(controller.handleLocalEvent(escape) == nil)
     #expect(!controller.isPresented)
     #expect(dismissCalls == 1)
+  }
+
+  @Test("Local mouse events pass inside clicks, consume anchor clicks, and dismiss outside")
+  func localMouseEvents() throws {
+    var dismissCalls = 0
+    let controller = DisplayPickerPanelController(
+      installsEventMonitors: false,
+      presentPanel: { _ in },
+      hidePanel: { _ in }
+    )
+    let anchorRect = CGRect(x: 300, y: 300, width: 176, height: 28)
+    controller.present(
+      DisplayPickerRequest(
+        anchorRect: anchorRect,
+        screenVisibleFrame: visibleFrame,
+        options: [DisplayPickerOption(number: 1, label: "Display 1")],
+        selectedDisplay: 1
+      ),
+      onSelect: { _ in },
+      onDismiss: { dismissCalls += 1 }
+    )
+    let panel = try #require(controller.panel)
+    let host = NSWindow(
+      contentRect: NSRect(x: 300, y: 300, width: 300, height: 300),
+      styleMask: [.titled, .closable],
+      backing: .buffered,
+      defer: false
+    )
+    host.isReleasedWhenClosed = false
+    defer {
+      host.close()
+      controller.dismiss()
+    }
+    host.setFrame(NSRect(x: 300, y: 300, width: 300, height: 300), display: false)
+
+    func mouseEvent(window: NSWindow, location: NSPoint) throws -> NSEvent {
+      try #require(
+        NSEvent.mouseEvent(
+          with: .leftMouseDown,
+          location: location,
+          modifierFlags: [],
+          timestamp: 0,
+          windowNumber: window.windowNumber,
+          context: nil,
+          eventNumber: 0,
+          clickCount: 1,
+          pressure: 1
+        ))
+    }
+
+    let inside = try mouseEvent(window: panel, location: NSPoint(x: 20, y: 20))
+    #expect(inside.window === panel)
+    #expect(controller.handleLocalEvent(inside) === inside)
+    #expect(controller.isPresented)
+
+    let onAnchor = try mouseEvent(window: host, location: NSPoint(x: 10, y: 10))
+    #expect(controller.handleLocalEvent(onAnchor) == nil)
+    #expect(!controller.isPresented)
+    #expect(dismissCalls == 1)
+
+    controller.present(
+      DisplayPickerRequest(
+        anchorRect: anchorRect,
+        screenVisibleFrame: visibleFrame,
+        options: [DisplayPickerOption(number: 1, label: "Display 1")],
+        selectedDisplay: 1
+      ),
+      onSelect: { _ in },
+      onDismiss: { dismissCalls += 1 }
+    )
+    let outside = try mouseEvent(window: host, location: NSPoint(x: 10, y: 150))
+    #expect(controller.handleLocalEvent(outside) === outside)
+    #expect(!controller.isPresented)
+    #expect(dismissCalls == 2)
   }
 }

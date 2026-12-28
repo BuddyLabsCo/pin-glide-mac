@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import SwiftUI
 import Testing
 
 @testable import PinGlide
@@ -49,8 +50,12 @@ struct SettingsWindowControllerLifecycleTests {
     controller.show()
     #expect(recorder.labels == ["key", "key"])
 
-    controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+    controller.show()
     #expect(recorder.labels == ["key", "key", "key"])
+
+    controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+    controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+    #expect(recorder.labels == ["key", "key", "key", "key"])
   }
 
   @Test("resigning key and moving the window broadcast transient cleanup hooks")
@@ -105,15 +110,74 @@ struct SettingsWindowControllerLifecycleTests {
     #expect(!picker.isPresented)
 
     model.toggleDisplayPicker(anchorRect: anchor, screenVisibleFrame: nil)
+    model.popupDurationDraft = "80"
     #expect(overlay.activeOverlayCount == 2)
     controller.selectTab(.aiExtraction)
     #expect(overlay.activeOverlayCount == 0)
     #expect(!picker.isPresented)
+    #expect(store.load().settings.popupDurationSeconds == "80")
 
     model.toggleDisplayPicker(anchorRect: anchor, screenVisibleFrame: nil)
-    controller.broadcastTransientCleanup()
-    #expect(overlay.activeOverlayCount == 0)
+    #expect(overlay.activeOverlayCount == 2)
     controller.close()
     #expect(overlay.activeOverlayCount == 0)
+    #expect(!picker.isPresented)
+  }
+
+  @Test("General settings become-key hook refreshes live login item status")
+  func generalSettingsBecomeKeyRefresh() throws {
+    let directory = try makeTemporaryDirectory(prefix: "pinglide-settings-become-key")
+    defer { removeTemporaryDirectory(directory) }
+    let store = HostSettingsStore(directory: directory)
+    let localization = makeLifecycleLocalization()
+    let service = FakeLoginItemService(status: .notRegistered)
+    let model = GeneralSettingsModel(
+      settingsStore: store,
+      localization: localization,
+      loginItemService: service,
+      displayTopologyProvider: { makeTestTopology(count: 1) },
+      overlayPresenter: SpyDisplayOverlayPresenter(),
+      pickerPresenter: SpyDisplayPickerPresenter(),
+      notificationCenter: NotificationCenter()
+    )
+    let controller = SettingsWindowController(
+      localization: localization,
+      reduceMotion: ControllableReduceMotion(false).makeObserver(),
+      generalSettings: model
+    )
+    defer { controller.close() }
+    #expect(!model.isLaunchAtLoginOn)
+
+    service.setStatus(.enabled)
+    controller.show()
+    #expect(model.isLaunchAtLoginOn)
+
+    service.setStatus(.notRegistered)
+    controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification))
+    controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification))
+    #expect(!model.isLaunchAtLoginOn)
+  }
+
+  @Test("Hidden Settings tab switch updates height without animation")
+  func hiddenTabSwitchIsInstant() {
+    let scheduler = ManualWindowTransitionScheduler()
+    let reduceMotion = ControllableReduceMotion(false)
+    let controller = SettingsWindowController(
+      tab: .general,
+      localization: makeLifecycleLocalization(),
+      reduceMotion: reduceMotion.makeObserver(),
+      scheduler: scheduler,
+      initialContentHeight: 300,
+      contentBuilder: { tab in
+        AnyView(Color.clear.frame(width: 484, height: tab == .general ? 300 : 360))
+      }
+    )
+    defer { controller.close() }
+
+    controller.selectTab(.aiExtraction)
+
+    #expect(scheduler.pending.isEmpty)
+    #expect(scheduler.frameCalls.last?.animate == false)
+    #expect(controller.desiredContentHeight == 360)
   }
 }

@@ -15,6 +15,25 @@ public struct DisplayPickerOption: Identifiable, Equatable, Sendable {
   }
 }
 
+public struct DisplayPickerRequest: Equatable, Sendable {
+  public let anchorRect: CGRect
+  public let screenVisibleFrame: CGRect?
+  public let options: [DisplayPickerOption]
+  public let selectedDisplay: Int32
+
+  public init(
+    anchorRect: CGRect,
+    screenVisibleFrame: CGRect?,
+    options: [DisplayPickerOption],
+    selectedDisplay: Int32
+  ) {
+    self.anchorRect = anchorRect
+    self.screenVisibleFrame = screenVisibleFrame
+    self.options = options
+    self.selectedDisplay = selectedDisplay
+  }
+}
+
 public struct DisplayPickerLayout: Equatable, Sendable {
   public static let rowHeight: CGFloat = 32
   public static let rowGap: CGFloat = 2
@@ -45,6 +64,8 @@ public struct DisplayPickerLayout: Equatable, Sendable {
       if originY < visibleFrame.minY {
         originY = anchorRect.maxY + anchorGap
       }
+      let maxY = max(visibleFrame.minY, visibleFrame.maxY - panelHeight)
+      originY = min(max(originY, visibleFrame.minY), maxY)
       let maxX = max(visibleFrame.minX, visibleFrame.maxX - panelWidth)
       originX = min(max(originX, visibleFrame.minX), maxX)
     }
@@ -54,17 +75,22 @@ public struct DisplayPickerLayout: Equatable, Sendable {
       visibleRowCount: visibleRows
     )
   }
+
+  public static func scrollTarget(
+    options: [DisplayPickerOption], selectedDisplay: Int32
+  ) -> Int32? {
+    guard options.count > maxVisibleRows,
+      options.contains(where: { $0.number == selectedDisplay })
+    else { return nil }
+    return selectedDisplay
+  }
 }
 
 @MainActor
 public protocol DisplayPickerPresenting: AnyObject {
   var isPresented: Bool { get }
-  // swiftlint:disable:next function_parameter_count
   func present(
-    anchorRect: CGRect,
-    screenVisibleFrame: CGRect?,
-    options: [DisplayPickerOption],
-    selectedDisplay: Int32,
+    _ request: DisplayPickerRequest,
     onSelect: @escaping @MainActor (Int32) -> Void,
     onDismiss: @escaping @MainActor () -> Void
   )
@@ -121,26 +147,22 @@ public final class DisplayPickerPanelController: DisplayPickerPresenting {
     }
   }
 
-  // swiftlint:disable:next function_parameter_count
   public func present(
-    anchorRect: CGRect,
-    screenVisibleFrame: CGRect?,
-    options: [DisplayPickerOption],
-    selectedDisplay: Int32,
+    _ request: DisplayPickerRequest,
     onSelect: @escaping @MainActor (Int32) -> Void,
     onDismiss: @escaping @MainActor () -> Void
   ) {
     if isPresented {
       dismiss()
     }
-    self.anchorRect = anchorRect
+    anchorRect = request.anchorRect
     self.onSelect = onSelect
     self.onDismiss = onDismiss
 
     let layout = DisplayPickerLayout.compute(
-      anchorRect: anchorRect,
-      visibleFrame: screenVisibleFrame,
-      optionCount: options.count
+      anchorRect: request.anchorRect,
+      visibleFrame: request.screenVisibleFrame,
+      optionCount: request.options.count
     )
     let panel = DisplayPickerWindow(
       contentRect: layout.frame,
@@ -154,12 +176,11 @@ public final class DisplayPickerPanelController: DisplayPickerPresenting {
     panel.hasShadow = true
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
-    panel.becomesKeyOnlyIfNeeded = true
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
     let host = NSHostingView(
       rootView: DisplayPickerMenuView(
-        options: options,
-        selectedDisplay: selectedDisplay,
+        options: request.options,
+        selectedDisplay: request.selectedDisplay,
         panelWidth: layout.frame.width,
         viewportHeight: layout.viewportHeight,
         onSelect: { [weak self] number in
@@ -273,9 +294,12 @@ struct DisplayPickerMenuView: View {
       .scrollIndicators(options.count > DisplayPickerLayout.maxVisibleRows ? .visible : .hidden)
       .frame(width: panelWidth - DisplayPickerLayout.verticalPadding * 2, height: viewportHeight)
       .onAppear {
-        guard options.contains(where: { $0.number == selectedDisplay }) else { return }
+        guard
+          let target = DisplayPickerLayout.scrollTarget(
+            options: options, selectedDisplay: selectedDisplay)
+        else { return }
         DispatchQueue.main.async {
-          proxy.scrollTo(selectedDisplay, anchor: .center)
+          proxy.scrollTo(target, anchor: .center)
         }
       }
     }

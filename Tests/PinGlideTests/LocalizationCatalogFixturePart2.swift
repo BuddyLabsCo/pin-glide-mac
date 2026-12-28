@@ -256,7 +256,7 @@ let localizationCatalogEntriesPart2: [LocalizedCopyEntry] = [
   ),
   LocalizedCopyEntry(
     key: "settings.popup_duration.error.invalid",
-    en: "Enter a positive whole number of seconds.",
+    en: "Enter a positive whole number.",
     zhHans: "请输入正整数秒数。",
   ),
   LocalizedCopyEntry(

@@ -181,4 +181,39 @@ struct GeneralSettingsLanguageLoginTests {
     #expect(fixture.model.loginItemErrorKey == nil)
     #expect(fixture.model.isLaunchAtLoginOn)
   }
+
+  @Test("Successful unregister call keeps error when authoritative status stays enabled")
+  func disableLaunchAtLoginStatusDrift() throws {
+    let fixture = try GeneralSettingsFixture(loginStatus: .enabled)
+    defer { fixture.cleanup() }
+    fixture.loginService.setPostUnregisterStatus(.enabled)
+
+    fixture.model.setLaunchAtLogin(false)
+
+    #expect(fixture.loginService.unregisterCount == 1)
+    #expect(fixture.model.isLaunchAtLoginOn)
+    #expect(fixture.model.loginItemErrorKey == "login_items.error.update_failed")
+  }
+
+  @Test("Refresh clears stale language and display errors and reconnect status")
+  func refreshClearsStaleErrors() throws {
+    let corrupt = Data("{broken".utf8)
+    let fixture = try GeneralSettingsFixture(rawSettingsData: corrupt)
+    defer { fixture.cleanup() }
+
+    fixture.model.selectLanguage(.chinese)
+    fixture.model.toggleDisplayPicker(
+      anchorRect: CGRect(x: 0, y: 0, width: 176, height: 28), screenVisibleFrame: nil)
+    fixture.picker.simulateSelect(2)
+    #expect(fixture.model.languageErrorKey == "settings.error.save_failed")
+    #expect(fixture.model.displayErrorKey == "settings.error.save_failed")
+
+    fixture.model.refreshExternalState()
+
+    #expect(fixture.model.languageErrorKey == nil)
+    #expect(fixture.model.displayErrorKey == nil)
+    #expect(fixture.model.loginItemErrorKey == nil)
+    #expect(fixture.model.confirmedLanguage == .system)
+    #expect(fixture.model.confirmedPopupDisplay == 1)
+  }
 }
