@@ -1,5 +1,3 @@
-import Foundation
-
 struct DeviceEditorState: Equatable, Sendable {
   let pairingId: String
   let needsRepair: Bool
@@ -53,8 +51,7 @@ extension MainFlowModel {
   }
 
   var isDevicesPrimaryActionEnabled: Bool {
-    guard !isDevicesActionBusy else { return false }
-    return registration.status == .unavailable || cachedPairingAction != nil
+    registration.status == .unavailable || cachedPairingAction != nil
   }
 
   func toggleExpandedSender(_ pairingId: String) {
@@ -118,16 +115,13 @@ extension MainFlowModel {
   }
 
   func performDevicesPrimaryAction() {
-    guard !isDevicesActionBusy else { return }
-    isDevicesActionBusy = true
-    defer { isDevicesActionBusy = false }
     clearDeviceEditor()
     refreshRegistration()
     if registration.status == .unavailable {
       retryRegistration()
       return
     }
-    guard let action = client.receiverRegistration().pairingAction() else { return }
+    guard let action = cachedPairingAction else { return }
     startDevicesAction(action)
   }
 
@@ -135,10 +129,20 @@ extension MainFlowModel {
     do {
       let reception = try client.startReceiver()
       if let started = reception.operation {
+        startupOperation = nil
+        pendingStart = nil
+        completedPairingId = nil
+        nameDraft = ""
+        nameError = nil
+        progress = nil
+        qr = nil
+        clearCountdown()
+        refreshRegistration()
         let resolvedMode = started.pairingMode
         mode = resolvedMode
         operation = started
         requestRoute(resolvedMode.route)
+        guard self.operation === started else { return }
         apply(operation: started)
         return
       }

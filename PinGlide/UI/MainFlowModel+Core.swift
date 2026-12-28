@@ -53,6 +53,7 @@ extension MainFlowModel {
       pendingStart = nil
       operation = started
       requestRoute(resolvedMode.route)
+      guard self.operation === started else { return }
       apply(operation: started, initial: initial)
     } catch {
       operation = nil

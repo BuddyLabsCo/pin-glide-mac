@@ -1,4 +1,3 @@
-import Foundation
 import Testing
 
 @testable import PinGlide
@@ -53,6 +52,18 @@ struct DevicesFlowTests {
 
     flow.toggleExpandedSender("p1")
     flow.routeDidChange(.welcome)
+    #expect(flow.deviceEditor == nil)
+    #expect(flow.deviceRevealRequest == nil)
+  }
+
+  @Test("collapseExpandedSender clears the active editor and reveal request")
+  func collapseExpandedSenderClearsState() {
+    let harness = makeDevicesTestFlow(pairings: [makeSenderDevice("p1", "Pixel 9 Pro")])
+    let flow = harness.flow
+    flow.toggleExpandedSender("p1")
+    #expect(flow.deviceEditor != nil)
+    #expect(flow.deviceRevealRequest != nil)
+    flow.collapseExpandedSender()
     #expect(flow.deviceEditor == nil)
     #expect(flow.deviceRevealRequest == nil)
   }

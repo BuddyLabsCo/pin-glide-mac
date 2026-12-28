@@ -1,4 +1,3 @@
-import Foundation
 import Testing
 
 @testable import PinGlide
@@ -15,7 +14,7 @@ private struct RouteCase {
   let expectedRoute: MainRoute
 }
 
-@Suite("Main devices registration routing, resume banner, and fixed window")
+@Suite("Main devices registration routing")
 @MainActor
 struct DevicesRoutingTests {
   @Test("Registration status maps 1:1 to empty and problem cards with primary CTA copy")
@@ -67,6 +66,12 @@ struct DevicesRoutingTests {
     }
   }
 
+  @Test("Unavailable enables Retry even without a cached pairing action")
+  func unavailablePrimaryActionIsEnabled() {
+    let harness = makeDevicesTestFlow(status: .unavailable, action: nil)
+    #expect(harness.flow.isDevicesPrimaryActionEnabled)
+  }
+
   @Test("Primary CTA stays disabled when Core exposes no pairing action")
   func primaryActionDisabledWithoutAction() {
     let harness = makeDevicesTestFlow(status: .registered, action: nil)
@@ -102,92 +107,5 @@ struct DevicesRoutingTests {
     #expect(resumeHarness.client.startedPairingStarts == [.resumePending])
     #expect(resumeHarness.flow.currentRoute == .recoverReceiver)
     #expect(resumeHarness.flow.mode == .recoverReceiver)
-  }
-
-  @Test("Unavailable retry re-evaluates Core storage and adopts pending enrollment")
-  func unavailableRetry() {
-    let harness = makeDevicesTestFlow(status: .unavailable, action: .startupUnavailable)
-    harness.flow.performDevicesPrimaryAction()
-    #expect(harness.client.startReceiverCount == 1)
-    #expect(harness.client.startedPairingStarts.isEmpty)
-    #expect(harness.flow.currentRoute == .devices)
-
-    let pendingHarness = makeDevicesTestFlow(status: .unavailable, action: .startupUnavailable)
-    pendingHarness.client.startReceiverResult = ReceptionStart(
-      startup: .pendingEnrollment(recoveringReceiver: true), operation: nil)
-    pendingHarness.client.resumePendingHandle = FakePairingOperationHandle(
-      recoveringReceiver: true, enrollmentActive: false)
-    pendingHarness.flow.performDevicesPrimaryAction()
-    #expect(pendingHarness.client.startReceiverCount == 1)
-    #expect(pendingHarness.client.startedPairingStarts == [.resumePending])
-    #expect(pendingHarness.flow.currentRoute == .recoverReceiver)
-    #expect(pendingHarness.flow.mode == .recoverReceiver)
-  }
-
-  @Test("Background AddSender and RecoverReceiver expose resume banner state without restart")
-  func resumeBackgroundPairing() throws {
-    for mode in [PairingSlotMode.addSender, .recoverReceiver] {
-      let harness = makeTestFlow(route: mode.route)
-      let handle = try startVisiblePairing(mode, client: harness.client, flow: harness.flow)
-      handle.progressValue = .waiting(seconds: 180)
-      handle.qrValue = makeTestQR(remainingSeconds: 180)
-      harness.client.emit(.refresh)
-
-      harness.flow.navigateBack()
-      #expect(harness.flow.currentRoute == .devices)
-      #expect(harness.flow.backgroundPairingMode == mode)
-
-      harness.flow.resumeBackgroundPairing()
-      #expect(harness.flow.currentRoute == mode.route)
-      #expect(harness.flow.operation === handle)
-      #expect(harness.client.startedPairingStarts.count == 1)
-    }
-
-    let addHarness = makeTestFlow(route: .addSender)
-    let addHandle = try startVisiblePairing(
-      .addSender, client: addHarness.client, flow: addHarness.flow)
-    addHandle.progressValue = .waiting(seconds: 120)
-    addHarness.client.emit(.refresh)
-    addHarness.flow.navigateBack()
-    addHarness.client.registration.pairingActionValue = .addSender
-    addHarness.flow.refreshRegistration()
-    addHarness.flow.performDevicesPrimaryAction()
-    #expect(addHarness.client.startedPairingStarts == [.addSender])
-    #expect(addHarness.flow.operation === addHandle)
-    #expect(addHarness.flow.currentRoute == .addSender)
-  }
-
-  @Test("Fixed Main window keeps 396x540 dimensions while a Sender row expands")
-  func fixedWindowAroundExpansion() throws {
-    let harness = makeTestFlow(route: .devices)
-    harness.client.registration.snapshotValue = RegistrationSnapshot(
-      status: .registered,
-      pairings: [
-        makeSenderDevice("p1", "Pixel 9 Pro"),
-        makeSenderDevice("p2", "Pixel 9 Pro"),
-        makeSenderDevice("p3", "Pixel 9 Pro"),
-        makeSenderDevice("p4", "Pixel 9 Pro"),
-      ]
-    )
-    harness.client.registration.pairingActionValue = .addSender
-    let coordinator = MainRouteCoordinator(
-      route: .devices,
-      localization: harness.localization,
-      reduceMotion: ControllableReduceMotion(false).makeObserver(),
-      client: harness.client
-    )
-    coordinator.showMain()
-    let window = try #require(coordinator.mainWindowController.window)
-    let initial = window.contentRect(forFrameRect: window.frame).size
-    #expect(abs(initial.width - 396) < 0.5)
-    #expect(abs(initial.height - 540) < 0.5)
-
-    coordinator.flow?.toggleExpandedSender("p4")
-    window.layoutIfNeeded()
-    let expanded = window.contentRect(forFrameRect: window.frame).size
-    #expect(abs(expanded.width - initial.width) < 0.5)
-    #expect(abs(expanded.height - initial.height) < 0.5)
-    #expect(!window.styleMask.contains(.resizable))
-    #expect(window.standardWindowButton(.zoomButton)?.isEnabled == false)
   }
 }

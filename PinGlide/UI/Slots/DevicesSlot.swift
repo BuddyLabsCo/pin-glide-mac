@@ -74,8 +74,9 @@ struct DevicesSlot: View {
         }
       }
       .frame(maxWidth: .infinity)
+      .padding(.trailing, 4)
+      .padding(.bottom, 2)
     }
-    .padding(.trailing, 4)
     .accessibilityIdentifier("devices.list")
     .animation(editorAnimation, value: flow?.deviceEditor?.pairingId)
   }
@@ -85,7 +86,6 @@ struct DevicesSlot: View {
       ForEach(senders, id: \.pairingId) { device in
         SenderDeviceRowView(
           device: device,
-          isExpanded: flow?.deviceEditor?.pairingId == device.pairingId,
           editor: flow?.deviceEditor?.pairingId == device.pairingId ? flow?.deviceEditor : nil,
           revealToken: revealToken(for: device),
           localization: localization,
@@ -108,7 +108,7 @@ struct DevicesSlot: View {
     .clipShape(RoundedRectangle(cornerRadius: PinGlideRadius.groupedList, style: .continuous))
     .overlay(
       RoundedRectangle(cornerRadius: PinGlideRadius.groupedList, style: .continuous)
-        .stroke(PinGlideColor.cardBorder, lineWidth: 1)
+        .strokeBorder(PinGlideColor.cardBorder, lineWidth: 1)
     )
   }
 
@@ -206,7 +206,7 @@ private struct EmptyStateCard: View {
       )
       .overlay(
         RoundedRectangle(cornerRadius: PinGlideRadius.groupedList, style: .continuous)
-          .stroke(
+          .strokeBorder(
             state.isError ? PinGlideColor.dangerBorder : PinGlideColor.cardBorder,
             lineWidth: 1
           )

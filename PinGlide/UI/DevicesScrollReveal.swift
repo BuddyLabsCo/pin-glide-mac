@@ -53,10 +53,13 @@ final class DeviceRowRevealView: NSView {
     cancel()
     guard token != nil else { return }
     if reduceMotion {
-      schedule(after: nil, animated: false)
+      schedule(after: .milliseconds(10), animated: false)
+      schedule(after: .milliseconds(60), animated: false)
+      schedule(after: .milliseconds(160), animated: false)
     } else {
       schedule(after: .milliseconds(130), animated: true)
       schedule(after: .milliseconds(270), animated: true)
+      schedule(after: .milliseconds(420), animated: true)
     }
   }
 
@@ -67,13 +70,9 @@ final class DeviceRowRevealView: NSView {
     tasks.removeAll()
   }
 
-  private func schedule(after delay: Duration?, animated: Bool) {
+  private func schedule(after delay: Duration, animated: Bool) {
     let task = Task { @MainActor [weak self] in
-      if let delay {
-        try? await Task.sleep(for: delay)
-      } else {
-        try? await Task.sleep(for: .milliseconds(10))
-      }
+      try? await Task.sleep(for: delay)
       guard !Task.isCancelled else { return }
       self?.reveal(animated: animated)
     }
@@ -84,6 +83,9 @@ final class DeviceRowRevealView: NSView {
     guard let scrollView = enclosingScrollView,
       let documentView = scrollView.documentView
     else { return }
+    window?.layoutIfNeeded()
+    scrollView.layoutSubtreeIfNeeded()
+    documentView.layoutSubtreeIfNeeded()
     let clipView = scrollView.contentView
     let rowRect = convert(bounds, to: documentView)
     let visibleRect = clipView.documentVisibleRect
@@ -133,12 +135,22 @@ struct EscapeKeyMonitorBridge: NSViewRepresentable {
 final class EscapeKeyMonitorView: NSView {
   private var isActive = false
   private var onEscape: (() -> Void)?
-  private var monitor: Any?
+  nonisolated(unsafe) private var monitor: Any?
+
+  var isMonitoring: Bool {
+    monitor != nil
+  }
+
+  deinit {
+    if let monitor {
+      NSEvent.removeMonitor(monitor)
+    }
+  }
 
   func configure(isActive: Bool, onEscape: @escaping () -> Void) {
     self.isActive = isActive
     self.onEscape = onEscape
-    if isActive {
+    if isActive, window != nil {
       installMonitorIfNeeded()
     } else {
       removeMonitor()
@@ -161,14 +173,14 @@ final class EscapeKeyMonitorView: NSView {
   }
 
   private func installMonitorIfNeeded() {
-    guard monitor == nil else { return }
+    guard window != nil, monitor == nil else { return }
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
       guard let self else { return event }
       return self.handle(event)
     }
   }
 
-  private func handle(_ event: NSEvent) -> NSEvent? {
+  func handle(_ event: NSEvent) -> NSEvent? {
     guard isActive, event.keyCode == 53, event.window === window,
       event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift])
     else { return event }

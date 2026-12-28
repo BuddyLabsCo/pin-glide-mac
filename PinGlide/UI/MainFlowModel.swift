@@ -17,7 +17,6 @@ final class MainFlowModel {
   var deviceEditor: DeviceEditorState?
   var deviceRevealRequest: DeviceRevealRequest?
   var cachedPairingAction: PairingStart?
-  var isDevicesActionBusy = false
   private(set) var isMainVisible = false
 
   @ObservationIgnored var operation: (any PairingOperationHandle)?
@@ -154,6 +153,7 @@ final class MainFlowModel {
   private func resumeBackgroundPairing(for target: PairingSlotMode) -> Bool {
     guard mode == target, let operation else { return false }
     requestRoute(target.route)
+    guard self.operation === operation else { return true }
     apply(operation: operation)
     refreshRegistration()
     return true

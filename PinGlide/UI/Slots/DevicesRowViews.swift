@@ -2,7 +2,6 @@ import SwiftUI
 
 struct SenderDeviceRowView: View {
   let device: SenderDevice
-  let isExpanded: Bool
   let editor: DeviceEditorState?
   let revealToken: Int?
   let localization: LocalizationController
@@ -15,6 +14,10 @@ struct SenderDeviceRowView: View {
   let onDelete: () -> Void
 
   @State private var isHovered = false
+
+  private var isExpanded: Bool {
+    editor != nil
+  }
 
   var body: some View {
     VStack(spacing: 0) {
@@ -99,6 +102,16 @@ private struct ExpandableEditor<Content: View>: View {
 
   var body: some View {
     content
+      .padding(.horizontal, 14)
+      .padding(.top, 12)
+      .padding(.bottom, 14)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(PinGlideColor.editorFill)
+      .overlay(alignment: .top) {
+        Rectangle()
+          .fill(PinGlideColor.separator)
+          .frame(height: 1)
+      }
       .fixedSize(horizontal: false, vertical: true)
       .background(
         GeometryReader { proxy in
@@ -133,6 +146,7 @@ private struct SenderRenameEditor: View {
 
   @FocusState private var isFieldFocused: Bool
   @State private var focusRequest = 0
+  @State private var focusToken = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -154,7 +168,6 @@ private struct SenderRenameEditor: View {
       .focused($isFieldFocused)
       .onSubmit {
         onSave()
-        requestFocus()
       }
       .accessibilityIdentifier("devices.name_field.\(pairingId)")
       if let error {
@@ -173,27 +186,20 @@ private struct SenderRenameEditor: View {
         .accessibilityIdentifier("devices.cancel.\(pairingId)")
         PinGlideButton(title: localization.localized("common.save"), kind: .smallPrimary) {
           onSave()
-          requestFocus()
         }
         .accessibilityIdentifier("devices.save.\(pairingId)")
       }
     }
-    .padding(.horizontal, 14)
-    .padding(.top, 12)
-    .padding(.bottom, 14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(PinGlideColor.editorFill)
-    .overlay(alignment: .top) {
-      Rectangle()
-        .fill(PinGlideColor.separator)
-        .frame(height: 1)
-    }
-    .background(WindowCaretToEndBridge(request: focusRequest))
+    .background(WindowCaretToEndBridge(request: focusRequest, isActive: isExpanded))
     .onAppear {
       if isExpanded { requestFocus() }
     }
     .onChange(of: isExpanded) { _, expanded in
-      if expanded { requestFocus() }
+      if expanded {
+        requestFocus()
+      } else {
+        resetFocus()
+      }
     }
     .onChange(of: revealToken) { _, _ in
       if isExpanded, error != nil { requestFocus() }
@@ -204,10 +210,19 @@ private struct SenderRenameEditor: View {
   }
 
   private func requestFocus() {
+    guard isExpanded else { return }
+    focusToken += 1
+    let token = focusToken
     DispatchQueue.main.async {
+      guard focusToken == token else { return }
       isFieldFocused = true
       focusRequest += 1
     }
+  }
+
+  private func resetFocus() {
+    focusToken += 1
+    isFieldFocused = false
   }
 }
 
@@ -234,16 +249,6 @@ private struct UnreadableSenderEditor: View {
         }
         .accessibilityIdentifier("devices.delete.\(pairingId)")
       }
-    }
-    .padding(.horizontal, 14)
-    .padding(.top, 12)
-    .padding(.bottom, 14)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(PinGlideColor.editorFill)
-    .overlay(alignment: .top) {
-      Rectangle()
-        .fill(PinGlideColor.separator)
-        .frame(height: 1)
     }
   }
 }

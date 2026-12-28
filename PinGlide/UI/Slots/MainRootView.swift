@@ -7,7 +7,7 @@ struct MainRootView: View {
   var flow: MainFlowModel?
   var onOpenSettings: (() -> Void)?
 
-  private var showsSettingsGear: Bool {
+  var showsSettingsGear: Bool {
     guard route == .devices else { return false }
     return (flow?.registration.status ?? .registered) != .unregistered
   }
