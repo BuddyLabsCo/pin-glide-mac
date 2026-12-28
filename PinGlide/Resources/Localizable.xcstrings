@@ -885,6 +885,23 @@
         }
       }
     },
+    "sender.error.delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not delete the device. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法删除设备，请重试。"
+          }
+        }
+      }
+    },
     "sender.error.duplicate": {
       "extractionState": "manual",
       "localizations": {

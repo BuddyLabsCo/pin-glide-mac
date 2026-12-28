@@ -6,68 +6,112 @@ struct PinGlideButton: View {
     case primary
     case secondary
     case smallSecondary
+    case heroPrimary
+    case smallPrimary
+    case smallDanger
+
+    var height: CGFloat {
+      switch self {
+      case .primary, .secondary: return 32
+      case .heroPrimary: return 36
+      case .smallSecondary, .smallPrimary, .smallDanger: return 26
+      }
+    }
+
+    var fontSize: CGFloat {
+      switch self {
+      case .smallSecondary, .smallPrimary, .smallDanger: return 12
+      case .heroPrimary: return 13.5
+      case .primary, .secondary: return 13
+      }
+    }
+
+    var horizontalPadding: CGFloat {
+      switch self {
+      case .smallSecondary, .smallPrimary, .smallDanger: return 10
+      case .primary, .secondary, .heroPrimary: return 14
+      }
+    }
+
+    var radius: CGFloat {
+      switch self {
+      case .smallSecondary, .smallPrimary, .smallDanger: return 6
+      case .primary, .secondary, .heroPrimary: return 8
+      }
+    }
+
+    var usesWhiteForeground: Bool {
+      switch self {
+      case .primary, .heroPrimary, .smallPrimary, .smallDanger: return true
+      case .secondary, .smallSecondary: return false
+      }
+    }
+
+    var hasBorder: Bool {
+      switch self {
+      case .secondary, .smallSecondary: return true
+      case .primary, .heroPrimary, .smallPrimary, .smallDanger: return false
+      }
+    }
+
+    var expandsWidth: Bool {
+      self == .heroPrimary
+    }
   }
 
   let title: String
   var kind: Kind = .primary
   let action: () -> Void
 
+  @Environment(\.isEnabled) private var isEnabled
   @State private var isHovered = false
 
   var body: some View {
     Button(action: action) {
       Text(title)
-        .font(.system(size: fontSize, weight: .semibold))
+        .font(.system(size: kind.fontSize, weight: .semibold))
         .foregroundStyle(foregroundColor)
         .lineLimit(1)
-        .padding(.horizontal, horizontalPadding)
-        .frame(height: height)
-        .background(backgroundColor, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(
-          RoundedRectangle(cornerRadius: radius, style: .continuous)
-            .stroke(borderColor, lineWidth: kind == .primary ? 0 : 1)
+        .padding(.horizontal, kind.horizontalPadding)
+        .frame(maxWidth: kind.expandsWidth ? .infinity : nil)
+        .frame(height: kind.height)
+        .background(
+          backgroundColor,
+          in: RoundedRectangle(cornerRadius: kind.radius, style: .continuous)
         )
-        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: kind.radius, style: .continuous)
+            .stroke(borderColor, lineWidth: kind.hasBorder ? 1 : 0)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: kind.radius, style: .continuous))
+        .opacity(isEnabled ? 1 : 0.48)
     }
     .buttonStyle(PinGlideButtonPressStyle())
     .onHover { isHovered = $0 }
   }
 
-  private var height: CGFloat {
-    switch kind {
-    case .primary, .secondary: return 32
-    case .smallSecondary: return 26
-    }
-  }
-
-  private var fontSize: CGFloat {
-    kind == .smallSecondary ? 12 : 13
-  }
-
-  private var horizontalPadding: CGFloat {
-    kind == .smallSecondary ? 10 : 14
-  }
-
-  private var radius: CGFloat {
-    kind == .smallSecondary ? 6 : 8
+  private var showsHover: Bool {
+    isHovered && isEnabled
   }
 
   private var foregroundColor: Color {
-    kind == .primary ? .white : PinGlideColor.textPrimary
+    kind.usesWhiteForeground ? .white : PinGlideColor.textPrimary
   }
 
   private var backgroundColor: Color {
     switch kind {
-    case .primary:
-      return isHovered ? PinGlideColor.brandHover : PinGlideColor.brand
+    case .primary, .heroPrimary, .smallPrimary:
+      return showsHover ? PinGlideColor.brandHover : PinGlideColor.brand
+    case .smallDanger:
+      return showsHover ? PinGlideColor.dangerHover : PinGlideColor.dangerFill
     case .secondary, .smallSecondary:
-      return isHovered
+      return showsHover
         ? PinGlideColor.secondaryButtonHover : PinGlideColor.secondaryButtonBackground
     }
   }
 
   private var borderColor: Color {
-    kind == .primary ? .clear : PinGlideColor.secondaryButtonBorder
+    kind.hasBorder ? PinGlideColor.secondaryButtonBorder : .clear
   }
 }
 
@@ -118,13 +162,18 @@ extension View {
 /// Moves the caret to the end of the field editor in this view's own window.
 struct WindowCaretToEndBridge: NSViewRepresentable {
   let request: Int
+  var isActive = true
 
   func makeNSView(context: Context) -> WindowCaretToEndView {
     WindowCaretToEndView()
   }
 
   func updateNSView(_ nsView: WindowCaretToEndView, context: Context) {
-    nsView.requestCaretToEnd(request)
+    if isActive {
+      nsView.requestCaretToEnd(request)
+    } else {
+      nsView.cancel()
+    }
   }
 
   static func dismantleNSView(_ nsView: WindowCaretToEndView, coordinator: ()) {
@@ -136,7 +185,26 @@ final class WindowCaretToEndView: NSView {
   private var handledRequest = 0
   private var pendingRequest: Int?
   private var settleScheduled = false
-  private var observers: [NSObjectProtocol] = []
+  nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
+
+  var hasPendingRequest: Bool {
+    pendingRequest != nil
+  }
+
+  var activeObserverCount: Int {
+    observers.count
+  }
+
+  deinit {
+    Self.removeNotificationObservers(observers)
+  }
+
+  private static func removeNotificationObservers(_ observers: [NSObjectProtocol]) {
+    let center = NotificationCenter.default
+    for observer in observers {
+      center.removeObserver(observer)
+    }
+  }
 
   func requestCaretToEnd(_ request: Int) {
     guard request != handledRequest else { return }
@@ -213,10 +281,7 @@ final class WindowCaretToEndView: NSView {
   }
 
   private func removeObservers() {
-    let center = NotificationCenter.default
-    for observer in observers {
-      center.removeObserver(observer)
-    }
+    Self.removeNotificationObservers(observers)
     observers.removeAll()
   }
 

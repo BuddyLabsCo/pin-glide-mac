@@ -185,6 +185,11 @@ let localizationCatalogEntriesPart2: [LocalizedCopyEntry] = [
     zhHans: "输入设备名称",
   ),
   LocalizedCopyEntry(
+    key: "sender.error.delete",
+    en: "Could not delete the device. Try again.",
+    zhHans: "无法删除设备，请重试。",
+  ),
+  LocalizedCopyEntry(
     key: "sender.error.duplicate",
     en: "A device with this name already exists.",
     zhHans: "已存在同名的设备。",

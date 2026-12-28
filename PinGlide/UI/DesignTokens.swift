@@ -12,7 +12,10 @@ public enum PinGlideColor {
     light: 0x006B60, dark: 0x2DD4BF, lightAlpha: 0.22, darkAlpha: 0.28)
 
   public static let dangerFill = adaptive(light: 0xC62828, dark: 0xD9382E)
+  public static let dangerHover = adaptive(light: 0xB42323, dark: 0xC93026)
   public static let dangerText = adaptive(light: 0xC62828, dark: 0xFF6961)
+  public static let dangerBorder = adaptive(
+    light: 0xC62828, dark: 0xFF6961, lightAlpha: 0.25, darkAlpha: 0.30)
   public static let dangerSoft = adaptive(
     light: 0xC62828, dark: 0xFF6961, lightAlpha: 0.10, darkAlpha: 0.16)
 
@@ -34,6 +37,8 @@ public enum PinGlideColor {
     light: 0xFFFFFF, dark: 0x141B1A, darkAlpha: 0.84)
   public static let inputBorder = adaptive(
     light: 0x103028, dark: 0xFFFFFF, lightAlpha: 0.18, darkAlpha: 0.16)
+  public static let editorFill = adaptive(
+    light: 0x809691, dark: 0x809691, lightAlpha: 0.045, darkAlpha: 0.06)
   public static let secondaryButtonBackground = adaptive(
     light: 0xFFFFFF, dark: 0x3A4845, lightAlpha: 0.90, darkAlpha: 0.78)
   public static let secondaryButtonHover = adaptive(

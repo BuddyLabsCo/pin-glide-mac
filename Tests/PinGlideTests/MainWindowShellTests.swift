@@ -100,7 +100,7 @@ struct MainWindowShellTests {
 
     coordinator.navigate(to: .devices)
     #expect(coordinator.route == .devices)
-    #expect(coordinator.mainWindowController.contentSize == CGSize(width: 396, height: 560))
+    #expect(coordinator.mainWindowController.contentSize == CGSize(width: 396, height: 540))
 
     coordinator.navigate(to: .addSender)
     #expect(coordinator.route == .addSender)

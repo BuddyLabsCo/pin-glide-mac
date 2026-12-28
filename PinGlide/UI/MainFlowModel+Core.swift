@@ -13,7 +13,10 @@ extension MainFlowModel {
   }
 
   func refreshRegistration() {
-    registration = client.receiverRegistration().snapshot()
+    let handle = client.receiverRegistration()
+    registration = handle.snapshot()
+    cachedPairingAction = handle.pairingAction()
+    reconcileExpandedSender()
   }
 
   func prepareStartup(_ reception: ReceptionStart?) {
@@ -45,9 +48,12 @@ extension MainFlowModel {
     clearCountdown()
     do {
       let started = try client.startPairing(start: start)
+      let resolvedMode = started.pairingMode
+      self.mode = resolvedMode
       pendingStart = nil
       operation = started
-      requestRoute(mode.route)
+      requestRoute(resolvedMode.route)
+      guard self.operation === started else { return }
       apply(operation: started, initial: initial)
     } catch {
       operation = nil

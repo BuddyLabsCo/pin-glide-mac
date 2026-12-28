@@ -13,8 +13,10 @@ public enum MainRoute: Equatable, Hashable, Sendable {
     switch route {
     case .welcome:
       return CGSize(width: 432, height: 540)
-    case .pairing, .addSender, .recoverReceiver, .devices:
+    case .pairing, .addSender, .recoverReceiver:
       return CGSize(width: 396, height: 560)
+    case .devices:
+      return CGSize(width: 396, height: 540)
     }
   }
 }
