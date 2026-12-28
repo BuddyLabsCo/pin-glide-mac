@@ -32,6 +32,8 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     var startPairingError: CoreError?
     var saveCustomModelError: CoreError?
     var revealError: CoreError?
+    var onSubmit: (@Sendable (ReceiverCoreCommand) -> Void)?
+    var onStop: (@Sendable () -> Void)?
     var revealResult = ""
     var validBaseUrl: @Sendable (String) -> Bool = { _ in true }
     var sameOrigin: @Sendable (String, String) -> Bool = { _, _ in true }
@@ -133,6 +135,16 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     set { lock.withLock { $0.revealResult = newValue } }
   }
 
+  var onSubmit: (@Sendable (ReceiverCoreCommand) -> Void)? {
+    get { lock.withLock { $0.onSubmit } }
+    set { lock.withLock { $0.onSubmit = newValue } }
+  }
+
+  var onStop: (@Sendable () -> Void)? {
+    get { lock.withLock { $0.onStop } }
+    set { lock.withLock { $0.onStop = newValue } }
+  }
+
   func setValidBaseUrl(_ handler: @escaping @Sendable (String) -> Bool) {
     lock.withLock { $0.validBaseUrl = handler }
   }
@@ -159,10 +171,13 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
   }
 
   func submit(command: ReceiverCoreCommand) throws {
-    if let error = lock.withLock({ state -> CoreError? in
+    typealias SubmitObserver = @Sendable (ReceiverCoreCommand) -> Void
+    let result = lock.withLock { state -> (CoreError?, SubmitObserver?) in
       state.commands.append(command)
-      return state.submitError
-    }) {
+      return (state.submitError, state.onSubmit)
+    }
+    result.1?(command)
+    if let error = result.0 {
       throw error
     }
   }
@@ -280,6 +295,10 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
   }
 
   func stop() {
-    lock.withLock { $0.stopCount += 1 }
+    let callback = lock.withLock { state -> (@Sendable () -> Void)? in
+      state.stopCount += 1
+      return state.onStop
+    }
+    callback?()
   }
 }
