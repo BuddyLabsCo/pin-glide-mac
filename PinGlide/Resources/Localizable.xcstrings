@@ -171,6 +171,74 @@
         }
       }
     },
+    "welcome.chip.e2e": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local E2E Decryption"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地端到端解密"
+          }
+        }
+      }
+    },
+    "welcome.chip.menu_bar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Menu Bar Resident"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "菜单栏常驻"
+          }
+        }
+      }
+    },
+    "welcome.chip.shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global Copy Shortcut"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全局快捷复制"
+          }
+        }
+      }
+    },
+    "welcome.illustration.new_sms": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New SMS"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新短信"
+          }
+        }
+      }
+    },
     "main.pair_new_device": {
       "extractionState": "manual",
       "localizations": {
@@ -354,6 +422,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "恢复接收端"
+          }
+        }
+      }
+    },
+    "pairing.hint.recovery": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan this QR code with an authorized Sender to recover this Receiver."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用已授权手机上的鹊信扫描二维码，恢复此接收端。"
+          }
+        }
+      }
+    },
+    "pairing.hint.scan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Pin Glide on the other device, scan the QR code, and confirm."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开手机上的鹊信，扫描二维码并确认。"
           }
         }
       }
@@ -813,6 +915,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "已存在同名的设备。"
+          }
+        }
+      }
+    },
+    "sender.error.invalid_character": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device name contains invalid characters."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设备名称包含无效字符。"
+          }
+        }
+      }
+    },
+    "sender.error.storage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save the device name. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存设备名称，请重试。"
           }
         }
       }

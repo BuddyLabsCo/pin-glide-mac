@@ -6,6 +6,7 @@ import SwiftUI
 public final class MainWindowController: NSWindowController, NSWindowDelegate {
   public private(set) var contentSize: CGSize
   public var onClose: (() -> Void)?
+  private let hostingView: NSHostingView<AnyView>
 
   public convenience init(
     rootView: AnyView? = nil,
@@ -28,9 +29,15 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   public init(rootView: AnyView, contentSize: CGSize) {
     self.contentSize = contentSize
+    let hosting = NSHostingView(rootView: rootView)
+    hosting.sizingOptions = []
+    hosting.translatesAutoresizingMaskIntoConstraints = true
+    hosting.autoresizingMask = [.width, .height]
+    hosting.frame = NSRect(origin: .zero, size: contentSize)
+    hostingView = hosting
     let window = NSWindow(
       contentRect: NSRect(origin: .zero, size: contentSize),
-      styleMask: [.titled, .closable, .miniaturizable],
+      styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
@@ -39,8 +46,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.isReleasedWhenClosed = false
     window.tabbingMode = .disallowed
     window.isRestorable = false
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    if #available(macOS 11.0, *) {
+      window.titlebarSeparatorStyle = .none
+    }
     window.delegate = self
-    window.contentViewController = NSHostingController(rootView: rootView)
+    window.contentView = hosting
     applyFixedSize(contentSize)
     window.center()
   }
@@ -59,7 +71,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   public func setRootView(_ rootView: AnyView) {
-    (window?.contentViewController as? NSHostingController<AnyView>)?.rootView = rootView
+    hostingView.rootView = rootView
   }
 
   public func setContentSize(_ size: CGSize) {

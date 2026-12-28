@@ -1,0 +1,111 @@
+import SwiftUI
+
+struct PinGlideButton: View {
+  enum Kind {
+    case primary
+    case secondary
+    case smallSecondary
+  }
+
+  let title: String
+  var kind: Kind = .primary
+  let action: () -> Void
+
+  @State private var isHovered = false
+
+  var body: some View {
+    Button(action: action) {
+      Text(title)
+        .font(.system(size: fontSize, weight: .semibold))
+        .foregroundStyle(foregroundColor)
+        .lineLimit(1)
+        .padding(.horizontal, horizontalPadding)
+        .frame(height: height)
+        .background(backgroundColor, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+          RoundedRectangle(cornerRadius: radius, style: .continuous)
+            .stroke(borderColor, lineWidth: kind == .primary ? 0 : 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
+    .buttonStyle(PinGlideButtonPressStyle())
+    .onHover { isHovered = $0 }
+  }
+
+  private var height: CGFloat {
+    switch kind {
+    case .primary, .secondary: return 32
+    case .smallSecondary: return 26
+    }
+  }
+
+  private var fontSize: CGFloat {
+    kind == .smallSecondary ? 12 : 13
+  }
+
+  private var horizontalPadding: CGFloat {
+    kind == .smallSecondary ? 10 : 14
+  }
+
+  private var radius: CGFloat {
+    kind == .smallSecondary ? 6 : 8
+  }
+
+  private var foregroundColor: Color {
+    kind == .primary ? .white : PinGlideColor.textPrimary
+  }
+
+  private var backgroundColor: Color {
+    switch kind {
+    case .primary:
+      return isHovered ? PinGlideColor.brandHover : PinGlideColor.brand
+    case .secondary, .smallSecondary:
+      return isHovered
+        ? PinGlideColor.secondaryButtonHover : PinGlideColor.secondaryButtonBackground
+    }
+  }
+
+  private var borderColor: Color {
+    kind == .primary ? .clear : PinGlideColor.secondaryButtonBorder
+  }
+}
+
+struct PinGlideButtonPressStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .scaleEffect(configuration.isPressed ? 0.985 : 1)
+      .opacity(configuration.isPressed ? 0.92 : 1)
+  }
+}
+
+extension View {
+  func pinGlideInput(isInvalid: Bool, isFocused: Bool) -> some View {
+    let borderColor =
+      isInvalid
+      ? PinGlideColor.dangerText : (isFocused ? PinGlideColor.brand : PinGlideColor.inputBorder)
+    let ringColor =
+      isInvalid
+      ? PinGlideColor.dangerSoft : (isFocused ? PinGlideColor.brandSoft : Color.clear)
+    return
+      self
+      .textFieldStyle(.plain)
+      .font(.system(size: 13))
+      .foregroundStyle(PinGlideColor.textPrimary)
+      .padding(.horizontal, 10)
+      .frame(height: 30)
+      .background(
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+          .fill(PinGlideColor.inputBackground)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 7, style: .continuous)
+          .stroke(borderColor, lineWidth: 1)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .stroke(ringColor, lineWidth: 3)
+          .padding(-3)
+      )
+      .focusEffectDisabled()
+  }
+}

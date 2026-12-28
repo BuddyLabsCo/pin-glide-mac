@@ -36,8 +36,14 @@ public enum PinGlideColor {
     light: 0x103028, dark: 0xFFFFFF, lightAlpha: 0.18, darkAlpha: 0.16)
   public static let secondaryButtonBackground = adaptive(
     light: 0xFFFFFF, dark: 0x3A4845, lightAlpha: 0.90, darkAlpha: 0.78)
+  public static let secondaryButtonHover = adaptive(
+    light: 0xECF5F2, dark: 0x465854, lightAlpha: 0.95, darkAlpha: 0.88)
   public static let secondaryButtonBorder = adaptive(
     light: 0x103028, dark: 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.14)
+  public static let stageFrameBackground = adaptive(
+    light: 0xFFFFFF, dark: 0x2C3735, darkAlpha: 0.76)
+  public static let titlebarBackground = adaptive(
+    light: 0xF5F9F8, dark: 0x232C2B, lightAlpha: 0.72, darkAlpha: 0.74)
 
   public static let popupBackground = adaptive(
     light: 0xFBFDFC, dark: 0x222C2B, lightAlpha: 0.86, darkAlpha: 0.84)

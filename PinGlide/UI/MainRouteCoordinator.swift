@@ -27,16 +27,22 @@ public final class MainRouteCoordinator {
   public let reduceMotion: ReduceMotionObserver
   public let mainWindowController: MainWindowController
   public let settingsWindowController: SettingsWindowController
+  let flow: MainFlowModel?
   public var onWindowVisibilityChange: (@MainActor () -> Void)?
 
   public init(
     route: MainRoute = .welcome,
     localization: LocalizationController = LocalizationController(),
-    reduceMotion: ReduceMotionObserver = ReduceMotionObserver()
+    reduceMotion: ReduceMotionObserver = ReduceMotionObserver(),
+    client: ReceiverCoreClient? = nil
   ) {
     self.route = route
     self.localization = localization
     self.reduceMotion = reduceMotion
+    let mainFlow = client.map {
+      MainFlowModel(client: $0, localization: localization, initialRoute: route)
+    }
+    flow = mainFlow
     let main = MainWindowController(
       rootView: AnyView(EmptyView()),
       contentSize: MainRoute.contentSize(for: route)
@@ -48,12 +54,17 @@ public final class MainRouteCoordinator {
     )
     settingsWindowController = settings
     main.onClose = { [weak self] in
+      self?.flow?.mainVisibilityDidChange(false)
       self?.onWindowVisibilityChange?()
     }
     settings.onClose = { [weak self] in
       self?.onWindowVisibilityChange?()
     }
+    mainFlow?.onRouteRequest = { [weak self] newRoute in
+      self?.navigate(to: newRoute)
+    }
     reloadMainRoot()
+    mainFlow?.attach(route: route)
   }
 
   public var isMainVisible: Bool {
@@ -68,14 +79,17 @@ public final class MainRouteCoordinator {
     guard newRoute != route else { return }
     route = newRoute
     reloadMainRoot()
+    flow?.routeDidChange(newRoute)
   }
 
   public func showMain(route newRoute: MainRoute? = nil) {
     if let newRoute, newRoute != route {
       route = newRoute
       reloadMainRoot()
+      flow?.routeDidChange(newRoute)
     }
     mainWindowController.show()
+    flow?.mainVisibilityDidChange(true)
     onWindowVisibilityChange?()
   }
 
@@ -102,7 +116,11 @@ public final class MainRouteCoordinator {
         MainRootView(
           route: route,
           localization: localization,
-          reduceMotion: reduceMotion
+          reduceMotion: reduceMotion,
+          flow: flow,
+          onOpenSettings: { [weak self] in
+            self?.showSettings()
+          }
         )))
   }
 }

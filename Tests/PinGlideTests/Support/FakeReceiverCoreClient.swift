@@ -27,6 +27,8 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     var startReceiverCount = 0
     var startPairingStarts: [PairingStart] = []
     var refreshPrevious: [FakePairingOperationHandle] = []
+    var refreshReturnsNil = false
+    var pairingOperationReturnsNil = false
     var submitError: CoreError?
     var startReceiverError: CoreError?
     var startPairingError: CoreError?
@@ -101,6 +103,20 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
 
   var startedPairingStarts: [PairingStart] {
     lock.withLock { $0.startPairingStarts }
+  }
+
+  var refreshPrevious: [FakePairingOperationHandle] {
+    lock.withLock { $0.refreshPrevious }
+  }
+
+  var refreshReturnsNil: Bool {
+    get { lock.withLock { $0.refreshReturnsNil } }
+    set { lock.withLock { $0.refreshReturnsNil = newValue } }
+  }
+
+  var pairingOperationReturnsNil: Bool {
+    get { lock.withLock { $0.pairingOperationReturnsNil } }
+    set { lock.withLock { $0.pairingOperationReturnsNil = newValue } }
   }
 
   var submitError: CoreError? {
@@ -181,7 +197,6 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     let result = lock.withLock { state -> Result<FakePairingOperationHandle, CoreError> in
       state.startPairingStarts.append(start)
       if let error = state.startPairingError { return .failure(error) }
-      if let existing = state.pairingOperation { return .success(existing) }
       let created = FakePairingOperationHandle()
       state.pairingOperation = created
       return .success(created)
@@ -198,14 +213,16 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     guard let fake = previous as? FakePairingOperationHandle else {
       throw CoreError.invalidInput(message: "unexpected handle type")
     }
-    return lock.withLock { state in
+    return lock.withLock { state -> (any PairingOperationHandle)? in
       state.refreshPrevious.append(fake)
+      if state.refreshReturnsNil { return nil }
       return state.pairingOperation ?? fake
     }
   }
 
   func pairingOperation() -> (any PairingOperationHandle)? {
-    pairingOperationHandle
+    if pairingOperationReturnsNil { return nil }
+    return pairingOperationHandle
   }
 
   func receiverRegistration() -> any ReceiverRegistrationHandle {
