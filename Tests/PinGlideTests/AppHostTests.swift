@@ -13,12 +13,23 @@ struct AppHostTests {
     #expect(NSApp.delegate is TestingAppDelegate)
   }
 
-  @Test("AppDelegate keeps running after last window closes and forwards reopen")
+  @Test("AppDelegate forwards reopen and termination to the runtime")
   @MainActor
-  func appDelegateWindowReopenContract() {
-    let delegate = AppDelegate()
+  func appDelegateWindowReopenContract() async throws {
+    let harness = try RuntimeHarness(
+      launchMode: .silentLogin, sessionUnlocked: true, status: .registered)
+    defer { harness.cleanup() }
+    let runtime = harness.start()
+    let delegate = AppDelegate(runtime: runtime)
+    #expect(!runtime.coordinator.isMainVisible)
     #expect(!delegate.applicationShouldTerminateAfterLastWindowClosed(NSApp))
     #expect(delegate.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false))
+    #expect(runtime.coordinator.isMainVisible)
+    #expect(harness.environment.activationPolicy == .regular)
+
+    delegate.applicationWillTerminate(
+      Notification(name: NSApplication.willTerminateNotification))
+    #expect(harness.client.stopCount == 1)
   }
 
   @Test("Bundle metadata matches the macOS host contract")

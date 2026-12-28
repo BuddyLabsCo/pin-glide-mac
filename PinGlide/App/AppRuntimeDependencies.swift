@@ -30,6 +30,9 @@ struct AppRuntimeDependencies {
   var makeStatusItemHost: @MainActor () -> any StatusItemHosting = { SystemStatusItemHost() }
   var onClosePopupsForLock: @MainActor () -> Void = {}
   var onTeardownHotkeysAndPanels: @MainActor () -> Void = {}
+  var flushBeforeExit: @MainActor () -> Void = {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+  }
   var exitProcess: @MainActor (Int32) -> Void = { code in
     Darwin.exit(code)
   }

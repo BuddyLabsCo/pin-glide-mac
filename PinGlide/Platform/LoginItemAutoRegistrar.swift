@@ -55,7 +55,8 @@ final class LoginItemAutoRegistrar: Sendable {
     do {
       try service.register()
     } catch {
-      return
+      // SMAppService reports already-registered and launch-denied-by-user as errors;
+      // the post-call status below is authoritative.
     }
     let status = service.status
     guard status == .enabled || status == .requiresApproval else { return }

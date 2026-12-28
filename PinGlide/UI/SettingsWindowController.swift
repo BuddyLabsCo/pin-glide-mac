@@ -221,7 +221,11 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   }
 
   public var isVisible: Bool {
-    !isClosing && (window?.isVisible ?? false)
+    WindowPresence.isOpen(
+      isClosing: isClosing,
+      isVisible: window?.isVisible ?? false,
+      isMiniaturized: window?.isMiniaturized ?? false
+    )
   }
 
   public var currentContentHeight: CGFloat {

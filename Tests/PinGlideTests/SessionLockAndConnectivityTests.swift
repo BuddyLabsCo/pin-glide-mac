@@ -5,7 +5,7 @@ import Testing
 @testable import PinGlide
 
 @MainActor
-private final class SessionQueryBox {
+final class SessionQueryBox {
   var value: Bool?
   init(_ value: Bool?) {
     self.value = value
@@ -13,7 +13,7 @@ private final class SessionQueryBox {
 }
 
 @MainActor
-private final class PopupCloseCounter {
+final class PopupCloseCounter {
   var count = 0
   var isEmpty: Bool { count < 1 }
   func increment() {
@@ -26,7 +26,7 @@ private func mirrorDescription(_ value: UInt64?) -> String {
 }
 
 @MainActor
-private final class SessionMonitorFixture {
+final class SessionMonitorFixture {
   let client: FakeReceiverCoreClient
   let sessionState: SessionStateProvider
   let distributed: NotificationCenter
@@ -80,7 +80,7 @@ private final class SessionMonitorFixture {
   }
 }
 
-@Suite("Session lock monitor and connectivity forwarding")
+@Suite("Session lock monitor")
 @MainActor
 struct SessionLockAndConnectivityTests {
   @Test("Starts fail-closed and retries every second until initial confirmation")
@@ -192,60 +192,5 @@ struct SessionLockAndConnectivityTests {
     #expect(sessionState.unlockedEpoch() == nil)
     #expect(order.recorded == ["popup:nil", "lock:nil"])
     fixture.monitor.stop()
-  }
-
-  @Test("Sleep and wake forward suspension and NWPathMonitor deduplicates improvements")
-  func connectivityForwarding() {
-    let connectivity = RecordingConnectivity()
-    let workspace = NotificationCenter()
-    let pathMonitor = FakeNetworkPathMonitor()
-    let monitor = ConnectivityMonitor(
-      connectivity: connectivity,
-      workspaceCenter: workspace,
-      pathMonitor: pathMonitor
-    )
-    monitor.start()
-    #expect(pathMonitor.isStarted)
-
-    workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
-    workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
-    #expect(connectivity.suspendedValues == [true, false])
-
-    let satisfiedWifi = NetworkPathSnapshot(isSatisfied: true, interfaceTypes: [.wifi])
-    pathMonitor.emit(satisfiedWifi)
-    #expect(connectivity.improvedCount == 0)
-    pathMonitor.emit(satisfiedWifi)
-    #expect(connectivity.improvedCount == 0)
-
-    let expensiveWifi = NetworkPathSnapshot(
-      isSatisfied: true, interfaceTypes: [.wifi], isExpensive: true)
-    pathMonitor.emit(expensiveWifi)
-    #expect(connectivity.improvedCount == 1)
-    pathMonitor.emit(expensiveWifi)
-    #expect(connectivity.improvedCount == 1)
-
-    let cellular = NetworkPathSnapshot(
-      isSatisfied: true, interfaceTypes: [.cellular], isExpensive: true)
-    pathMonitor.emit(cellular)
-    #expect(connectivity.improvedCount == 2)
-
-    let constrained = NetworkPathSnapshot(
-      isSatisfied: true, interfaceTypes: [.cellular], isExpensive: true, isConstrained: true)
-    pathMonitor.emit(constrained)
-    #expect(connectivity.improvedCount == 3)
-
-    let unsatisfied = NetworkPathSnapshot(isSatisfied: false)
-    pathMonitor.emit(unsatisfied)
-    #expect(connectivity.improvedCount == 3)
-    pathMonitor.emit(unsatisfied)
-    #expect(connectivity.improvedCount == 3)
-
-    pathMonitor.emit(constrained)
-    #expect(connectivity.improvedCount == 4)
-
-    monitor.stop()
-    #expect(pathMonitor.isCancelled)
-    workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
-    #expect(connectivity.suspendedValues == [true, false])
   }
 }

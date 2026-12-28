@@ -110,6 +110,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
   }
 
   func refresh() {
+    guard isActive else { return }
     let appName = localization.localized("product.name")
     let image = Self.templateIcon()
     host.configure(image: image, toolTip: appName, accessibilityTitle: appName)

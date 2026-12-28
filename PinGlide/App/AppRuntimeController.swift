@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 
 struct CoreRuntime: Sendable {
@@ -13,7 +12,7 @@ final class AppRuntimeController {
   typealias Dependencies = AppRuntimeDependencies
 
   private let dependencies: Dependencies
-  let coordinator: MainRouteCoordinator
+  private var storedCoordinator: MainRouteCoordinator?
   private let activationPolicyController: ActivationPolicyController
   private let loginItemRegistrar: LoginItemAutoRegistrar
   private(set) var statusBarController: StatusBarController?
@@ -31,17 +30,29 @@ final class AppRuntimeController {
 
   init(dependencies: Dependencies) {
     self.dependencies = dependencies
-    self.coordinator = MainRouteCoordinator(
-      localization: dependencies.localization,
-      reduceMotion: dependencies.reduceMotion
-    )
     self.activationPolicyController = ActivationPolicyController(
       environment: dependencies.environment)
     self.loginItemRegistrar = LoginItemAutoRegistrar(
       store: dependencies.settingsStore, service: dependencies.loginItemService)
+  }
+
+  var coordinator: MainRouteCoordinator {
+    if let storedCoordinator {
+      return storedCoordinator
+    }
+    let coordinator = MainRouteCoordinator(
+      localization: dependencies.localization,
+      reduceMotion: dependencies.reduceMotion
+    )
     coordinator.onWindowVisibilityChange = { [weak self] in
       self?.syncActivationPolicy()
     }
+    storedCoordinator = coordinator
+    return coordinator
+  }
+
+  var hasCreatedCoordinator: Bool {
+    storedCoordinator != nil
   }
 
   func start() {
@@ -74,7 +85,6 @@ final class AppRuntimeController {
 
     let loadResult = dependencies.settingsStore.load()
     dependencies.localization.setPreference(loadResult.settings.language)
-    loginItemRegistrar.schedule(executor: dependencies.loginItemExecutor)
 
     activityToken = dependencies.environment.beginActivity(
       options: [.userInitiatedAllowingIdleSystemSleep],
@@ -90,6 +100,7 @@ final class AppRuntimeController {
       return
     }
     coreRuntime = core
+    loginItemRegistrar.schedule(executor: dependencies.loginItemExecutor)
     core.client.eventHandler = { [weak self] event in
       self?.handleCoreEvent(event)
     }
@@ -172,7 +183,7 @@ final class AppRuntimeController {
     mainMenuController = nil
     dependencies.environment.mainMenu = nil
     dependencies.environment.windowsMenu = nil
-    coordinator.settingsWindowController.broadcastTransientCleanup()
+    storedCoordinator?.settingsWindowController.broadcastTransientCleanup()
     dependencies.onTeardownHotkeysAndPanels()
     if let activityToken {
       dependencies.environment.endActivity(activityToken)
@@ -187,6 +198,29 @@ final class AppRuntimeController {
     singleInstanceLock = nil
   }
 
+  func handleCoreEvent(_ event: ReceiverCoreEvent) {
+    switch event {
+    case .refresh, .state:
+      refreshChrome()
+    case .original, .popupUpdate:
+      break
+    }
+  }
+
+  func requestQuit() {
+    guard isAcceptingCommands else { return }
+    dependencies.environment.terminateApplication()
+  }
+
+  func syncActivationPolicy() {
+    guard isAcceptingCommands else { return }
+    activationPolicyController.setStandardWindowsVisible(
+      coordinator.isMainVisible || coordinator.isSettingsVisible)
+  }
+}
+
+@MainActor
+extension AppRuntimeController {
   private func handleSecondaryInstance(ownerPID: pid_t?) {
     if dependencies.launchMode == .silentLogin {
       dependencies.exitProcess(0)
@@ -200,16 +234,8 @@ final class AppRuntimeController {
     let notificationName = InstanceScope.openMainNotificationName(
       for: dependencies.paths.applicationSupportDirectory)
     dependencies.postOpenMainNotification(notificationName)
+    dependencies.flushBeforeExit()
     dependencies.exitProcess(0)
-  }
-
-  private func handleCoreEvent(_ event: ReceiverCoreEvent) {
-    switch event {
-    case .refresh, .state:
-      refreshChrome()
-    case .original, .popupUpdate:
-      break
-    }
   }
 
   private func installChrome() {
@@ -253,27 +279,13 @@ final class AppRuntimeController {
     coreRuntime?.client.receiverRegistration().snapshot().status ?? .unavailable
   }
 
-  private func requestQuit() {
-    guard isAcceptingCommands else { return }
-    dependencies.environment.terminateApplication()
-  }
-
-  private func syncActivationPolicy() {
-    guard isAcceptingCommands else { return }
-    activationPolicyController.setStandardWindowsVisible(
-      coordinator.isMainVisible || coordinator.isSettingsVisible)
-  }
-
-  private func mainRoute(for client: any ReceiverCoreClient) -> MainRoute {
-    if let operation = client.pairingOperation() {
-      if operation.recoveringReceiver() { return .recoverReceiver }
-      if operation.addingSender() { return .addSender }
-      return .pairing
-    }
-    return client.receiverRegistration().snapshot().status == .unregistered ? .welcome : .devices
-  }
-
   private func releaseStartupResources() {
+    isAcceptingCommands = false
+    pendingOpenMain = false
+    if let openMainObserver {
+      dependencies.distributedCenter.removeObserver(openMainObserver)
+      self.openMainObserver = nil
+    }
     if let activityToken {
       dependencies.environment.endActivity(activityToken)
       self.activityToken = nil
@@ -281,8 +293,17 @@ final class AppRuntimeController {
     singleInstanceLock?.release()
     singleInstanceLock = nil
   }
+}
 
-  private func log(_ message: String) {
-    FileHandle.standardError.write(Data("[PinGlide] \(message)\n".utf8))
+private func mainRoute(for client: any ReceiverCoreClient) -> MainRoute {
+  if let operation = client.pairingOperation() {
+    if operation.recoveringReceiver() { return .recoverReceiver }
+    if operation.addingSender() { return .addSender }
+    return .pairing
   }
+  return client.receiverRegistration().snapshot().status == .unregistered ? .welcome : .devices
+}
+
+private func log(_ message: String) {
+  FileHandle.standardError.write(Data("[PinGlide] \(message)\n".utf8))
 }

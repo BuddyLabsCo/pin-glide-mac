@@ -1,6 +1,12 @@
 import AppKit
 import SwiftUI
 
+enum WindowPresence {
+  static func isOpen(isClosing: Bool, isVisible: Bool, isMiniaturized: Bool) -> Bool {
+    !isClosing && (isVisible || isMiniaturized)
+  }
+}
+
 /// Fixed-size, non-resizable Main window shell with Zoom disabled.
 @MainActor
 public final class MainWindowController: NSWindowController, NSWindowDelegate {
@@ -51,7 +57,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   }
 
   public var isVisible: Bool {
-    !isClosing && (window?.isVisible ?? false)
+    WindowPresence.isOpen(
+      isClosing: isClosing,
+      isVisible: window?.isVisible ?? false,
+      isMiniaturized: window?.isMiniaturized ?? false
+    )
   }
 
   public func show() {

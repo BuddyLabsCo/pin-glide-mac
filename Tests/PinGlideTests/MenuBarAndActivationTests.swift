@@ -4,12 +4,6 @@ import Testing
 
 @testable import PinGlide
 
-@MainActor
-private func invokeMenuItem(_ item: NSMenuItem) {
-  guard let action = item.action, let target = item.target as? NSObject else { return }
-  _ = target.perform(action, with: item)
-}
-
 @Suite("Menu Bar, main menu, and activation policy")
 @MainActor
 struct MenuBarAndActivationTests {
@@ -79,6 +73,7 @@ struct MenuBarAndActivationTests {
     let controller = try #require(runtime.statusBarController)
     let host = harness.statusHost
 
+    #expect(NSImage(named: "MenuBarIcon") != nil)
     #expect(host.image?.isTemplate == true)
     #expect(host.toolTip == "Pin Glide")
     #expect(host.accessibilityTitle == "Pin Glide")
@@ -113,6 +108,16 @@ struct MenuBarAndActivationTests {
     harness.client.registration.snapshotValue = RegistrationSnapshot(
       status: .unregistered, pairings: [])
     controller.refresh()
+    #expect(!controller.settingsItem.isEnabled)
+
+    harness.client.registration.snapshotValue = RegistrationSnapshot(
+      status: .registered, pairings: [])
+    controller.menuWillOpen(controller.menu)
+    #expect(controller.settingsItem.isEnabled)
+
+    harness.client.registration.snapshotValue = RegistrationSnapshot(
+      status: .unregistered, pairings: [])
+    harness.client.emit(.refresh)
     #expect(!controller.settingsItem.isEnabled)
 
     harness.client.registration.snapshotValue = RegistrationSnapshot(
@@ -209,7 +214,7 @@ struct MenuBarAndActivationTests {
     }
 
     let windowItems = controller.windowsMenu.items
-    #expect(windowItems.map(\.title) == ["Minimize", "Close"])
+    #expect(windowItems.map(\.title) == ["Minimize", "Close Window"])
     #expect(windowItems[0].action == #selector(NSWindow.performMiniaturize(_:)))
     #expect(windowItems[0].keyEquivalent == "m")
     #expect(windowItems[0].keyEquivalentModifierMask == .command)
@@ -240,13 +245,21 @@ struct MenuBarAndActivationTests {
     #expect(appItems[4].title == "全部显示")
     #expect(appItems[6].title == "退出鹊信")
     #expect(editItems.map(\.title) == ["撤销", "重做", "", "剪切", "复制", "粘贴", "全选"])
-    #expect(windowItems.map(\.title) == ["最小化", "关闭"])
+    #expect(windowItems.map(\.title) == ["最小化", "关闭窗口"])
 
     harness.client.registration.snapshotValue = RegistrationSnapshot(
       status: .registered, pairings: [])
-    controller.refresh()
+    harness.client.emit(.refresh)
     #expect(appItems[0].isEnabled)
     #expect(controller.validateMenuItem(appItems[0]))
+    harness.client.registration.snapshotValue = RegistrationSnapshot(
+      status: .unregistered, pairings: [])
+    harness.client.emit(.state(Snapshot(delivery: .unregistered, pairing: nil)))
+    #expect(!appItems[0].isEnabled)
+    harness.client.registration.snapshotValue = RegistrationSnapshot(
+      status: .registered, pairings: [])
+    harness.client.emit(.state(Snapshot(delivery: .ready, pairing: nil)))
+    #expect(appItems[0].isEnabled)
     invokeMenuItem(appItems[0])
     #expect(runtime.coordinator.isSettingsVisible)
     #expect(harness.environment.activationPolicy == .regular)

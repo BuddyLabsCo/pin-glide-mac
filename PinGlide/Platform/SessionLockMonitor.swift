@@ -1,32 +1,53 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import os
 
 @MainActor
-protocol RetryScheduling: AnyObject {
+protocol RetryScheduling: AnyObject, Sendable {
   func schedule(after delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> UUID
-  func cancel(_ token: UUID)
+  nonisolated func cancel(_ token: UUID)
 }
 
 @MainActor
 final class TaskRetryScheduler: RetryScheduling {
-  private var tasks: [UUID: Task<Void, Never>] = [:]
+  private struct State {
+    var tasks: [UUID: Task<Void, Never>] = [:]
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
 
   func schedule(after delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> UUID {
     let id = UUID()
-    let nanoseconds = UInt64(max(0, delay) * 1_000_000_000)
-    let task = Task { [weak self] in
-      try? await Task.sleep(nanoseconds: nanoseconds)
+    let delaySeconds = max(0, delay)
+    let task = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .seconds(delaySeconds))
       guard !Task.isCancelled else { return }
-      self?.tasks.removeValue(forKey: id)
+      self?.removeTask(id)
       work()
     }
-    tasks[id] = task
+    state.withLock { $0.tasks[id] = task }
     return id
   }
 
-  func cancel(_ token: UUID) {
-    tasks.removeValue(forKey: token)?.cancel()
+  nonisolated func cancel(_ token: UUID) {
+    let task = state.withLock { $0.tasks.removeValue(forKey: token) }
+    task?.cancel()
+  }
+
+  nonisolated private func removeTask(_ id: UUID) {
+    _ = state.withLock { $0.tasks.removeValue(forKey: id) }
+  }
+
+  deinit {
+    let tasks = state.withLock { state -> [Task<Void, Never>] in
+      let all = Array(state.tasks.values)
+      state.tasks.removeAll()
+      return all
+    }
+    for task in tasks {
+      task.cancel()
+    }
   }
 }
 
@@ -44,8 +65,9 @@ final class SessionLockMonitor {
   private let retryDelay: TimeInterval
   private let onClosePopupsForLock: @MainActor () -> Void
 
-  private var observerTokens: [(center: NotificationCenter, token: NSObjectProtocol)] = []
-  private var retryToken: UUID?
+  nonisolated(unsafe) private var observerTokens:
+    [(center: NotificationCenter, token: NSObjectProtocol)] = []
+  nonisolated(unsafe) private var retryToken: UUID?
   private var currentEpoch: UInt64?
   private var nextEpoch: UInt64 = 1
   private var lockedSubmitted = false
@@ -73,10 +95,21 @@ final class SessionLockMonitor {
     self.onClosePopupsForLock = onClosePopupsForLock
   }
 
-  static func currentSessionUnlocked() -> Bool? {
-    guard let dictionary = CGSessionCopyCurrentDictionary() as? [String: Any] else {
-      return nil
+  deinit {
+    for entry in observerTokens {
+      entry.center.removeObserver(entry.token)
     }
+    if let retryToken {
+      retryScheduler.cancel(retryToken)
+    }
+  }
+
+  static func currentSessionUnlocked() -> Bool? {
+    sessionUnlocked(from: CGSessionCopyCurrentDictionary() as? [String: Any])
+  }
+
+  static func sessionUnlocked(from dictionary: [String: Any]?) -> Bool? {
+    guard let dictionary else { return nil }
     let onConsole = boolValue(dictionary["kCGSSessionOnConsoleKey"])
     let screenLocked = boolValue(dictionary["CGSSessionScreenIsLocked"])
     return onConsole && !screenLocked

@@ -1,7 +1,3 @@
-import Foundation
-
-@testable import PinGlide
-
 let localizationCatalogMenuEntries: [LocalizedCopyEntry] = [
   LocalizedCopyEntry(
     key: "menu.app",
@@ -95,8 +91,8 @@ let localizationCatalogMenuEntries: [LocalizedCopyEntry] = [
 
   LocalizedCopyEntry(
     key: "menu.window.close",
-    en: "Close",
-    zhHans: "关闭",
+    en: "Close Window",
+    zhHans: "关闭窗口",
   ),
 
   LocalizedCopyEntry(

@@ -36,6 +36,12 @@ final class OrderRecorder: Sendable {
 }
 
 @MainActor
+func invokeMenuItem(_ item: NSMenuItem) {
+  guard let action = item.action, let target = item.target as? NSObject else { return }
+  _ = target.perform(action, with: item)
+}
+
+@MainActor
 final class FakeApplicationEnvironment: ApplicationEnvironment {
   struct Activity {
     let options: ProcessInfo.ActivityOptions
@@ -52,6 +58,7 @@ final class FakeApplicationEnvironment: ApplicationEnvironment {
   private(set) var terminateCount = 0
   private(set) var activities: [Activity] = []
   private(set) var endedActivities: [NSObject] = []
+  var onEndActivity: (@MainActor (NSObject) -> Void)?
 
   @discardableResult
   func setActivationPolicy(_ policy: NSApplication.ActivationPolicy) -> Bool {
@@ -77,6 +84,7 @@ final class FakeApplicationEnvironment: ApplicationEnvironment {
   func endActivity(_ activity: NSObjectProtocol) {
     guard let object = activity as? NSObject else { return }
     endedActivities.append(object)
+    onEndActivity?(object)
   }
 
   func terminateApplication() {
@@ -96,6 +104,7 @@ final class FakeStatusItemHost: StatusItemHosting {
   private(set) var configuration: Configuration?
   private(set) var configureCount = 0
   private(set) var removed = false
+  var onRemove: (@MainActor () -> Void)?
 
   var image: NSImage? { configuration?.image }
   var toolTip: String? { configuration?.toolTip }
@@ -109,6 +118,7 @@ final class FakeStatusItemHost: StatusItemHosting {
 
   func remove() {
     removed = true
+    onRemove?()
   }
 }
 
@@ -133,12 +143,19 @@ final class FakeLoginItemService: LoginItemService {
     var status: LoginItemStatus
     var registerCount = 0
     var shouldThrow: Bool
+    var postRegisterStatus: LoginItemStatus?
   }
 
   private let lock: OSAllocatedUnfairLock<State>
 
-  init(status: LoginItemStatus = .enabled, shouldThrow: Bool = false) {
-    lock = OSAllocatedUnfairLock(initialState: State(status: status, shouldThrow: shouldThrow))
+  init(
+    status: LoginItemStatus = .enabled,
+    shouldThrow: Bool = false,
+    postRegisterStatus: LoginItemStatus? = nil
+  ) {
+    lock = OSAllocatedUnfairLock(
+      initialState: State(
+        status: status, shouldThrow: shouldThrow, postRegisterStatus: postRegisterStatus))
   }
 
   var status: LoginItemStatus {
@@ -157,9 +174,16 @@ final class FakeLoginItemService: LoginItemService {
     lock.withLock { $0.shouldThrow = shouldThrow }
   }
 
+  func setPostRegisterStatus(_ status: LoginItemStatus?) {
+    lock.withLock { $0.postRegisterStatus = status }
+  }
+
   func register() throws {
     let shouldThrow = lock.withLock { state -> Bool in
       state.registerCount += 1
+      if let post = state.postRegisterStatus {
+        state.status = post
+      }
       return state.shouldThrow
     }
     if shouldThrow {
@@ -170,30 +194,46 @@ final class FakeLoginItemService: LoginItemService {
 
 @MainActor
 final class ManualRetryScheduler: RetryScheduling {
-  struct Entry {
+  struct Entry: @unchecked Sendable {
     let id: UUID
     let delay: TimeInterval
     let work: @MainActor () -> Void
   }
 
-  private(set) var entries: [Entry] = []
-  private(set) var scheduledDelays: [TimeInterval] = []
-  private(set) var cancelledTokens: [UUID] = []
+  private struct State: Sendable {
+    var entries: [Entry] = []
+    var scheduledDelays: [TimeInterval] = []
+    var cancelledTokens: [UUID] = []
+  }
+
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  var entries: [Entry] { state.withLock { $0.entries } }
+  var scheduledDelays: [TimeInterval] { state.withLock { $0.scheduledDelays } }
+  var cancelledTokens: [UUID] { state.withLock { $0.cancelledTokens } }
 
   func schedule(after delay: TimeInterval, _ work: @escaping @MainActor () -> Void) -> UUID {
     let id = UUID()
-    entries.append(Entry(id: id, delay: delay, work: work))
-    scheduledDelays.append(delay)
+    let entry = Entry(id: id, delay: delay, work: work)
+    state.withLock { state in
+      state.entries.append(entry)
+      state.scheduledDelays.append(delay)
+    }
     return id
   }
 
-  func cancel(_ token: UUID) {
-    cancelledTokens.append(token)
-    entries.removeAll { $0.id == token }
+  nonisolated func cancel(_ token: UUID) {
+    state.withLock { state in
+      state.cancelledTokens.append(token)
+      state.entries.removeAll { $0.id == token }
+    }
   }
 
   func runNext() {
-    entries.removeFirst().work()
+    let entry: Entry? = state.withLock { $0.entries.isEmpty ? nil : $0.entries.removeFirst() }
+    if let entry {
+      entry.work()
+    }
   }
 }
 
@@ -202,6 +242,7 @@ final class FakeNetworkPathMonitor: NetworkPathMonitoring, @unchecked Sendable {
     var handler: (@Sendable (NetworkPathSnapshot) -> Void)?
     var started = false
     var cancelled = false
+    var onCancel: (@Sendable () -> Void)?
   }
 
   private let lock = OSAllocatedUnfairLock(initialState: State())
@@ -214,6 +255,11 @@ final class FakeNetworkPathMonitor: NetworkPathMonitoring, @unchecked Sendable {
     lock.withLock { $0.cancelled }
   }
 
+  var onCancel: (@Sendable () -> Void)? {
+    get { lock.withLock { $0.onCancel } }
+    set { lock.withLock { $0.onCancel = newValue } }
+  }
+
   func start(handler: @escaping @Sendable (NetworkPathSnapshot) -> Void) {
     lock.withLock { state in
       state.started = true
@@ -222,7 +268,11 @@ final class FakeNetworkPathMonitor: NetworkPathMonitoring, @unchecked Sendable {
   }
 
   func cancel() {
-    lock.withLock { $0.cancelled = true }
+    let callback = lock.withLock { state -> (@Sendable () -> Void)? in
+      state.cancelled = true
+      return state.onCancel
+    }
+    callback?()
   }
 
   func emit(_ snapshot: NetworkPathSnapshot) {
@@ -253,207 +303,5 @@ final class RecordingConnectivity: ConnectivityControlling, @unchecked Sendable 
 
   func improved() {
     lock.withLock { $0.improvedCount += 1 }
-  }
-}
-
-@MainActor
-final class RuntimeHarness {
-  let directory: URL
-  let paths: StoragePaths
-  let settingsStore: HostSettingsStore
-  let localizationCenter = NotificationCenter()
-  let localization: LocalizationController
-  let environment = FakeApplicationEnvironment()
-  let statusHost = FakeStatusItemHost()
-  let client = FakeReceiverCoreClient()
-  let connectivity = RecordingConnectivity()
-  let sessionState = SessionStateProvider()
-  let retryScheduler = ManualRetryScheduler()
-  let pathMonitor = FakeNetworkPathMonitor()
-  let distributedCenter = NotificationCenter()
-  let workspaceCenter = NotificationCenter()
-  let activator = FakeExistingInstanceActivator()
-  let loginItemService = FakeLoginItemService()
-  let teardownCounter = CounterBox()
-  let makeCoreCounter = CounterBox()
-  let notifications = NotificationRecorder()
-  let exits = ExitRecorder()
-
-  var sessionUnlocked: Bool? = true
-  var launchMode: LaunchMode = .silentLogin
-  var currentPID: pid_t = 4_000
-  var onClosePopupsCount = 0
-  var onTeardownHookCount = 0
-  var shouldFailCore = false
-  var onMakeCore: (@MainActor () -> Void)?
-  var coreTeardownRecorder: OrderRecorder?
-  var loginItemExecutor: @Sendable (@escaping @Sendable () -> Void) -> Void = { work in
-    work()
-  }
-  private(set) var runtime: AppRuntimeController?
-
-  init(
-    launchMode: LaunchMode = .silentLogin,
-    sessionUnlocked: Bool? = true,
-    status: RegistrationStatus = .registered,
-    localizationPreference: HostLanguage = .english
-  ) throws {
-    directory = try makeTemporaryDirectory(prefix: "pinglide-lifecycle")
-    paths = StoragePaths(applicationSupportDirectory: directory)
-    settingsStore = HostSettingsStore(paths: paths)
-    localization = LocalizationController(
-      preference: localizationPreference,
-      bundle: .main,
-      notificationCenter: localizationCenter,
-      preferredLanguages: {
-        [localizationPreference == .chinese ? "zh-Hans-CN" : "en-US"]
-      }
-    )
-    self.launchMode = launchMode
-    self.sessionUnlocked = sessionUnlocked
-    client.registration.snapshotValue = RegistrationSnapshot(status: status, pairings: [])
-  }
-
-  @discardableResult
-  func start() -> AppRuntimeController {
-    let controller = makeRuntime()
-    runtime = controller
-    controller.start()
-    return controller
-  }
-
-  func makeRuntime() -> AppRuntimeController {
-    let teardownRecorder = coreTeardownRecorder
-    let dependencies = AppRuntimeController.Dependencies(
-      paths: paths,
-      environment: environment,
-      localization: localization,
-      reduceMotion: ReduceMotionObserver(notificationCenter: NotificationCenter()) { false },
-      settingsStore: settingsStore,
-      loginItemService: loginItemService,
-      loginItemExecutor: loginItemExecutor,
-      launchMode: launchMode,
-      currentPID: currentPID,
-      bundleIdentifier: "com.buddylabs.pinglide.test",
-      instanceActivator: activator,
-      postOpenMainNotification: { [notifications] name in
-        notifications.append(name)
-      },
-      distributedCenter: distributedCenter,
-      workspaceCenter: workspaceCenter,
-      sessionQuery: { [weak self] in self?.sessionUnlocked },
-      retryScheduler: retryScheduler,
-      networkPathMonitor: pathMonitor,
-      makeCore: { [self] in
-        onMakeCore?()
-        makeCoreCounter.increment()
-        if shouldFailCore { throw LifecycleTestError.coreFailure }
-        return CoreRuntime(
-          client: client,
-          connectivity: connectivity,
-          sessionState: sessionState,
-          teardown: { [teardownCounter] in
-            teardownCounter.increment()
-            teardownRecorder?.record("protectorTeardown")
-          }
-        )
-      },
-      makeStatusItemHost: { [statusHost] in statusHost },
-      onClosePopupsForLock: { [self] in onClosePopupsCount += 1 },
-      onTeardownHotkeysAndPanels: { [self] in onTeardownHookCount += 1 },
-      exitProcess: { [exits] code in exits.append(code) }
-    )
-    return AppRuntimeController(dependencies: dependencies)
-  }
-
-  func cleanup() {
-    runtime?.terminate()
-    runtime = nil
-    removeTemporaryDirectory(directory)
-  }
-}
-
-@MainActor
-final class SecondaryEnvironment {
-  let environment: FakeApplicationEnvironment
-  let activator: FakeExistingInstanceActivator
-  let statusHost: FakeStatusItemHost
-  let client: FakeReceiverCoreClient
-  let connectivity: RecordingConnectivity
-  let exits: ExitRecorder
-  let notifications: NotificationRecorder
-  let coreCreations: CounterBox
-  let runtime: AppRuntimeController
-
-  init(
-    paths: StoragePaths,
-    launchMode: LaunchMode = .explicit,
-    currentPID: pid_t = 9_000,
-    sessionUnlocked: Bool? = true
-  ) {
-    let environment = FakeApplicationEnvironment()
-    let activator = FakeExistingInstanceActivator()
-    let statusHost = FakeStatusItemHost()
-    let client = FakeReceiverCoreClient()
-    let connectivity = RecordingConnectivity()
-    let exits = ExitRecorder()
-    let notifications = NotificationRecorder()
-    let coreCreations = CounterBox()
-    let store = HostSettingsStore(paths: paths)
-    let localization = LocalizationController(
-      preference: .english,
-      bundle: .main,
-      notificationCenter: NotificationCenter(),
-      preferredLanguages: { ["en-US"] }
-    )
-    let dependencies = AppRuntimeController.Dependencies(
-      paths: paths,
-      environment: environment,
-      localization: localization,
-      reduceMotion: ReduceMotionObserver(notificationCenter: NotificationCenter()) { false },
-      settingsStore: store,
-      loginItemService: FakeLoginItemService(),
-      loginItemExecutor: { work in work() },
-      launchMode: launchMode,
-      currentPID: currentPID,
-      bundleIdentifier: "com.buddylabs.pinglide.test",
-      instanceActivator: activator,
-      postOpenMainNotification: { name in notifications.append(name) },
-      distributedCenter: NotificationCenter(),
-      workspaceCenter: NotificationCenter(),
-      sessionQuery: { sessionUnlocked },
-      retryScheduler: ManualRetryScheduler(),
-      networkPathMonitor: FakeNetworkPathMonitor(),
-      makeCore: {
-        coreCreations.increment()
-        return CoreRuntime(
-          client: client,
-          connectivity: connectivity,
-          sessionState: SessionStateProvider(),
-          teardown: {}
-        )
-      },
-      makeStatusItemHost: { statusHost },
-      onClosePopupsForLock: {},
-      onTeardownHotkeysAndPanels: {},
-      exitProcess: { code in exits.append(code) }
-    )
-    self.environment = environment
-    self.activator = activator
-    self.statusHost = statusHost
-    self.client = client
-    self.connectivity = connectivity
-    self.exits = exits
-    self.notifications = notifications
-    self.coreCreations = coreCreations
-    self.runtime = AppRuntimeController(dependencies: dependencies)
-  }
-
-  func start() {
-    runtime.start()
-  }
-
-  func cleanup() {
-    runtime.terminate()
   }
 }

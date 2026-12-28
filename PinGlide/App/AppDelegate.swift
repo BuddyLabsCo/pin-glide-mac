@@ -4,10 +4,20 @@ import AppKit
 final class AppDelegate: NSObject, NSApplicationDelegate {
   private var runtime: AppRuntimeController?
 
-  func applicationDidFinishLaunching(_ notification: Notification) {
-    let runtime = AppComposition.makeLiveRuntime()
+  override init() {
+    super.init()
+  }
+
+  init(runtime: AppRuntimeController) {
     self.runtime = runtime
-    runtime.start()
+    super.init()
+  }
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    if runtime == nil {
+      runtime = AppComposition.makeLiveRuntime()
+    }
+    runtime?.start()
   }
 
   func applicationShouldHandleReopen(

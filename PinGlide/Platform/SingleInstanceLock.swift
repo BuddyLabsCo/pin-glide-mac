@@ -44,13 +44,13 @@ enum SingleInstanceLockError: Error, Equatable {
   case writeFailed(Int32)
 }
 
-final class SingleInstanceLock: @unchecked Sendable {
+final class SingleInstanceLock: Sendable {
   enum AcquireResult {
     case acquired(SingleInstanceLock)
     case alreadyLocked(ownerPID: pid_t?)
   }
 
-  private struct DescriptorBox {
+  private struct DescriptorBox: Sendable {
     var descriptor: Int32?
   }
 
@@ -78,19 +78,36 @@ final class SingleInstanceLock: @unchecked Sendable {
   }
 
   static func acquire(at fileURL: URL) throws -> AcquireResult {
+    let directory = fileURL.deletingLastPathComponent()
     try FileManager.default.createDirectory(
-      at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+      at: directory,
+      withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700]
+    )
+    try? FileManager.default.setAttributes(
+      [.posixPermissions: 0o700], ofItemAtPath: directory.path)
     let descriptor = open(fileURL.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { throw SingleInstanceLockError.openFailed(errno) }
-    if flock(descriptor, LOCK_EX | LOCK_NB) == 0 {
-      _ = fchmod(descriptor, 0o600)
+    var lockResult: Int32
+    repeat {
+      lockResult = flock(descriptor, LOCK_EX | LOCK_NB)
+    } while lockResult != 0 && errno == EINTR
+    if lockResult == 0 {
+      guard fchmod(descriptor, 0o600) == 0 else {
+        let code = errno
+        close(descriptor)
+        throw SingleInstanceLockError.writeFailed(code)
+      }
       guard ftruncate(descriptor, 0) == 0, lseek(descriptor, 0, SEEK_SET) >= 0 else {
         let code = errno
         close(descriptor)
         throw SingleInstanceLockError.writeFailed(code)
       }
       do {
-        try writeAll(Data("\(getpid())\n".utf8), to: descriptor)
+        try POSIXFileWriter.writeAll(Data("\(getpid())\n".utf8), to: descriptor)
+      } catch let failure as POSIXWriteFailure {
+        close(descriptor)
+        throw SingleInstanceLockError.writeFailed(failure.code)
       } catch {
         close(descriptor)
         throw error
@@ -101,7 +118,10 @@ final class SingleInstanceLock: @unchecked Sendable {
     if lockError == EWOULDBLOCK || lockError == EAGAIN {
       _ = lseek(descriptor, 0, SEEK_SET)
       var buffer = [UInt8](repeating: 0, count: 64)
-      let count = read(descriptor, &buffer, buffer.count)
+      var count: Int
+      repeat {
+        count = read(descriptor, &buffer, buffer.count)
+      } while count < 0 && errno == EINTR
       close(descriptor)
       let text =
         (count > 0 ? String(bytes: buffer[0..<count], encoding: .utf8) ?? "" : "")
@@ -113,20 +133,6 @@ final class SingleInstanceLock: @unchecked Sendable {
     throw SingleInstanceLockError.lockFailed(lockError)
   }
 
-  private static func writeAll(_ data: Data, to descriptor: Int32) throws {
-    try data.withUnsafeBytes { raw in
-      guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-      var offset = 0
-      while offset < raw.count {
-        let written = Darwin.write(descriptor, base + offset, raw.count - offset)
-        if written < 0 {
-          if errno == EINTR { continue }
-          throw SingleInstanceLockError.writeFailed(errno)
-        }
-        offset += written
-      }
-    }
-  }
 }
 
 enum InstanceScope {
@@ -147,21 +153,40 @@ protocol ExistingInstanceActivating: AnyObject {
 @MainActor
 final class SystemExistingInstanceActivator: ExistingInstanceActivating {
   func activateExistingInstance(ownerPID: pid_t?, bundleIdentifier: String?, currentPID: pid_t) {
-    let target: NSRunningApplication?
-    let ownerApp = ownerPID.flatMap { pid -> NSRunningApplication? in
-      guard pid > 0, pid != currentPID else { return nil }
-      return NSRunningApplication(processIdentifier: pid)
-    }
-    if let ownerApp {
-      target = ownerApp
-    } else if let identifier = bundleIdentifier ?? Bundle.main.bundleIdentifier {
-      target = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
-        .first { $0.processIdentifier != currentPID }
-    } else {
-      target = nil
-    }
+    let expectedBundleIdentifier = bundleIdentifier ?? Bundle.main.bundleIdentifier
+    let target =
+      Self.ownerApplication(
+        ownerPID: ownerPID,
+        currentPID: currentPID,
+        expectedBundleIdentifier: expectedBundleIdentifier
+      )
+      ?? expectedBundleIdentifier.flatMap { identifier in
+        NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+          .first { $0.processIdentifier != currentPID }
+      }
     guard let target else { return }
     NSApp.yieldActivation(to: target)
     target.activate()
+  }
+
+  static func ownerApplication(
+    ownerPID: pid_t?,
+    currentPID: pid_t,
+    expectedBundleIdentifier: String?
+  ) -> NSRunningApplication? {
+    guard let ownerPID, ownerPID > 0, ownerPID != currentPID,
+      let app = NSRunningApplication(processIdentifier: ownerPID)
+    else {
+      return nil
+    }
+    guard matchesBundleIdentifier(app.bundleIdentifier, expected: expectedBundleIdentifier) else {
+      return nil
+    }
+    return app
+  }
+
+  static func matchesBundleIdentifier(_ candidate: String?, expected: String?) -> Bool {
+    guard let expected else { return true }
+    return candidate == expected
   }
 }

@@ -6,6 +6,23 @@ import Testing
 
 @testable import PinGlide
 
+private func makeAppleEvent(
+  eventID: AEEventID,
+  propertyData: NSAppleEventDescriptor? = nil
+) -> NSAppleEventDescriptor {
+  let event = NSAppleEventDescriptor(
+    eventClass: AEEventClass(kCoreEventClass),
+    eventID: eventID,
+    targetDescriptor: nil,
+    returnID: AEReturnID(kAutoGenerateReturnID),
+    transactionID: AETransactionID(kAnyTransactionID)
+  )
+  if let propertyData {
+    event.setParam(propertyData, forKeyword: AEKeyword(keyAEPropData))
+  }
+  return event
+}
+
 @Suite("Single instance lock and Login Item registration")
 @MainActor
 struct SingleInstanceAndLoginItemTests {
@@ -43,6 +60,16 @@ struct SingleInstanceAndLoginItemTests {
       return
     }
     thirdLock.release()
+
+    let nestedDirectory = directory.appendingPathComponent("nested", isDirectory: true)
+    let nestedLockURL = nestedDirectory.appendingPathComponent("instance.lock")
+    guard case .acquired(let nestedLock) = try SingleInstanceLock.acquire(at: nestedLockURL) else {
+      Issue.record("expected nested lock acquisition")
+      return
+    }
+    #expect(try filePosixPermissions(nestedDirectory) == 0o700)
+    #expect(try filePosixPermissions(nestedLockURL) == 0o600)
+    nestedLock.release()
   }
 
   @Test("Scoped open-Main notification name is stable per data directory")
@@ -69,16 +96,40 @@ struct SingleInstanceAndLoginItemTests {
     #expect(
       LaunchModeDetector.detect(arguments: [], isLoginItemAppleEvent: true) == .silentLogin)
 
-    let event = NSAppleEventDescriptor(
-      eventClass: AEEventClass(kCoreEventClass),
+    let loginEvent = makeAppleEvent(
       eventID: AEEventID(kAEOpenApplication),
-      targetDescriptor: nil,
-      returnID: AEReturnID(kAutoGenerateReturnID),
-      transactionID: AETransactionID(kAnyTransactionID)
+      propertyData: NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsLogInItem))
     )
-    let propertyData = NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsLogInItem))
-    event.setParam(propertyData, forKeyword: AEKeyword(keyAEPropData))
-    #expect(LaunchModeDetector.isLoginItemOpenEvent(event))
+    #expect(LaunchModeDetector.isLoginItemOpenEvent(loginEvent))
+
+    let plainOpenEvent = makeAppleEvent(eventID: AEEventID(kAEOpenApplication))
+    #expect(!LaunchModeDetector.isLoginItemOpenEvent(plainOpenEvent))
+
+    let wrongEnumEvent = makeAppleEvent(
+      eventID: AEEventID(kAEOpenApplication),
+      propertyData: NSAppleEventDescriptor(enumCode: OSType(0x7465_7374))
+    )
+    #expect(!LaunchModeDetector.isLoginItemOpenEvent(wrongEnumEvent))
+
+    let wrongEventIDEvent = makeAppleEvent(
+      eventID: AEEventID(kAEOpenDocuments),
+      propertyData: NSAppleEventDescriptor(enumCode: OSType(keyAELaunchedAsLogInItem))
+    )
+    #expect(!LaunchModeDetector.isLoginItemOpenEvent(wrongEventIDEvent))
+  }
+
+  @Test("Existing-instance activation rejects a recycled or mismatched bundle identifier")
+  func existingInstanceBundleValidation() {
+    #expect(
+      SystemExistingInstanceActivator.matchesBundleIdentifier(
+        "com.buddylabs.pinglide", expected: "com.buddylabs.pinglide"))
+    #expect(
+      !SystemExistingInstanceActivator.matchesBundleIdentifier(
+        "com.unrelated.app", expected: "com.buddylabs.pinglide"))
+    #expect(SystemExistingInstanceActivator.matchesBundleIdentifier(nil, expected: nil))
+    #expect(
+      SystemExistingInstanceActivator.matchesBundleIdentifier(
+        "com.buddylabs.pinglide", expected: nil))
   }
 
   @Test("Explicit second launch activates owner, notifies scoped name, and exits 0")
@@ -96,6 +147,7 @@ struct SingleInstanceAndLoginItemTests {
     #expect(secondary.exits.recorded == [0])
     #expect(secondary.coreCreations.isEmpty)
     #expect(secondary.statusHost.configureCount == 0)
+    #expect(!secondary.runtime.hasCreatedCoordinator)
     #expect(secondary.environment.mainMenu == nil)
     #expect(secondary.activator.calls.count == 1)
     #expect(secondary.activator.calls.first?.ownerPID == getpid())
@@ -104,6 +156,7 @@ struct SingleInstanceAndLoginItemTests {
     let scopedName = InstanceScope.openMainNotificationName(
       for: harness.paths.applicationSupportDirectory)
     #expect(secondary.notifications.recorded == [scopedName])
+    #expect(secondary.events.recorded == ["post", "flush", "exit"])
 
     harness.distributedCenter.post(name: scopedName, object: nil)
     #expect(primary.coordinator.isMainVisible)
@@ -125,6 +178,8 @@ struct SingleInstanceAndLoginItemTests {
     #expect(secondary.activator.calls.isEmpty)
     #expect(secondary.notifications.recorded.isEmpty)
     #expect(secondary.coreCreations.isEmpty)
+    #expect(!secondary.runtime.hasCreatedCoordinator)
+    #expect(secondary.events.recorded == ["exit"])
     #expect(secondary.environment.policyHistory.allSatisfy { $0 == .accessory })
   }
 
@@ -167,105 +222,5 @@ struct SingleInstanceAndLoginItemTests {
     harness.client.pairingOperationHandle = FakePairingOperationHandle(recoveringReceiver: true)
     runtime.handleReopen()
     #expect(runtime.coordinator.route == .recoverReceiver)
-  }
-
-  @Test("Missing settings triggers one-time registration and persists initialized")
-  func registersFromMissingSettings() async throws {
-    let harness = try RuntimeHarness(launchMode: .silentLogin, status: .registered)
-    defer { harness.cleanup() }
-    harness.loginItemService.setStatus(.enabled)
-    _ = harness.start()
-
-    #expect(harness.loginItemService.registerCount == 1)
-    let loaded = harness.settingsStore.load()
-    #expect(loaded.state == .valid)
-    #expect(loaded.settings.launchAtLoginInitialized)
-    #expect(try filePosixPermissions(harness.paths.settingsFileURL) == 0o600)
-  }
-
-  @Test("requiresApproval persists initialized without clobbering existing settings")
-  func registersRequiresApproval() async throws {
-    let harness = try RuntimeHarness(launchMode: .silentLogin, status: .registered)
-    defer { harness.cleanup() }
-    try harness.settingsStore.save(
-      HostSettings(
-        language: .chinese, launchAtLoginInitialized: false, popupDurationSeconds: "45"))
-    harness.loginItemService.setStatus(.requiresApproval)
-    _ = harness.start()
-
-    #expect(harness.loginItemService.registerCount == 1)
-    let loaded = harness.settingsStore.load()
-    #expect(loaded.state == .valid)
-    #expect(loaded.settings.launchAtLoginInitialized)
-    #expect(loaded.settings.language == .chinese)
-    #expect(loaded.settings.popupDurationSeconds == "45")
-  }
-
-  @Test("Registration failure leaves initialized false and missing file absent")
-  func registrationFailureLeavesFalse() async throws {
-    let harness = try RuntimeHarness(launchMode: .silentLogin, status: .registered)
-    defer { harness.cleanup() }
-    harness.loginItemService.setShouldThrow(true)
-    _ = harness.start()
-
-    #expect(harness.loginItemService.registerCount == 1)
-    #expect(!FileManager.default.fileExists(atPath: harness.paths.settingsFileURL.path))
-    let loaded = harness.settingsStore.load()
-    #expect(loaded.state == .missing)
-    #expect(!loaded.settings.launchAtLoginInitialized)
-  }
-
-  @Test("Already initialized settings skip registration")
-  func skipsWhenInitialized() async throws {
-    let harness = try RuntimeHarness(launchMode: .silentLogin, status: .registered)
-    defer { harness.cleanup() }
-    try harness.settingsStore.save(HostSettings(launchAtLoginInitialized: true))
-    _ = harness.start()
-
-    #expect(harness.loginItemService.registerCount == 0)
-    #expect(harness.settingsStore.load().settings.launchAtLoginInitialized)
-  }
-
-  @Test("Corrupt and unsupported-version settings are never modified or registered")
-  func preservesUnreadableSettings() async throws {
-    let cases: [(data: Data, state: HostSettingsFileState)] = [
-      (Data("{broken".utf8), .corrupt),
-      (
-        Data(
-          """
-          {"version": 2, "language": "chinese", "launch_at_login_initialized": false, \
-          "popup_duration_seconds": 30}
-          """.utf8), .unsupportedVersion(2)
-      ),
-    ]
-    for entry in cases {
-      let harness = try RuntimeHarness(launchMode: .silentLogin, status: .registered)
-      defer { harness.cleanup() }
-      try entry.data.write(to: harness.paths.settingsFileURL)
-      _ = harness.start()
-
-      #expect(harness.loginItemService.registerCount == 0)
-      #expect(try Data(contentsOf: harness.paths.settingsFileURL) == entry.data)
-      #expect(harness.settingsStore.load().state == entry.state)
-    }
-  }
-
-  @Test("Registration is scheduled without blocking startup")
-  func registrationDoesNotBlockStartup() throws {
-    let directory = try makeTemporaryDirectory(prefix: "pinglide-login-item")
-    defer { removeTemporaryDirectory(directory) }
-    let store = HostSettingsStore(directory: directory)
-    let service = FakeLoginItemService(status: .enabled)
-    let registrar = LoginItemAutoRegistrar(store: store, service: service)
-    let executor = ManualMainQueueScheduler()
-
-    registrar.schedule(executor: { work in executor.schedule(work) })
-    #expect(executor.pendingCount == 1)
-    #expect(service.registerCount == 0)
-    #expect(!store.load().settings.launchAtLoginInitialized)
-
-    executor.runAll()
-    #expect(service.registerCount == 1)
-    #expect(store.load().settings.launchAtLoginInitialized)
   }
 }

@@ -99,7 +99,7 @@ public final class HostSettingsStore: Sendable {
     }
   }
 
-  public func update(_ mutate: @escaping @Sendable (inout HostSettings) -> Void) throws {
+  public func update(_ mutate: @Sendable (inout HostSettings) -> Void) throws {
     try state.withLock { state in
       let current = readFromDisk()
       guard current.isWritable else {
@@ -110,7 +110,7 @@ public final class HostSettingsStore: Sendable {
       var updated = current.settings
       mutate(&updated)
       let normalized = try Self.validated(updated)
-      try saveLocked(normalized, state: &state)
+      try writeLocked(normalized, state: &state)
     }
   }
 
@@ -137,6 +137,10 @@ public final class HostSettingsStore: Sendable {
       state.cachedState = current.state
       throw HostSettingsStoreError.readOnly(current.state)
     }
+    try writeLocked(normalized, state: &state)
+  }
+
+  private func writeLocked(_ normalized: HostSettings, state: inout State) throws {
     let data = HostSettingsJSON.encode(normalized)
     do {
       try writeAtomically(data)
@@ -187,7 +191,11 @@ public final class HostSettingsStore: Sendable {
     guard fchmod(descriptor, 0o600) == 0 else {
       throw POSIXWriteError(message: "chmod failed: \(posixMessage())")
     }
-    try writeAll(data, to: descriptor)
+    do {
+      try POSIXFileWriter.writeAll(data, to: descriptor)
+    } catch let failure as POSIXWriteFailure {
+      throw POSIXWriteError(message: "write failed: \(String(cString: strerror(failure.code)))")
+    }
     guard fsync(descriptor) == 0 else {
       throw POSIXWriteError(message: "fsync failed: \(posixMessage())")
     }
@@ -201,21 +209,6 @@ public final class HostSettingsStore: Sendable {
     }
     renamed = true
     syncDirectory(directory)
-  }
-
-  private func writeAll(_ data: Data, to descriptor: Int32) throws {
-    try data.withUnsafeBytes { raw in
-      guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-      var offset = 0
-      while offset < raw.count {
-        let written = write(descriptor, base + offset, raw.count - offset)
-        if written < 0 {
-          if errno == EINTR { continue }
-          throw POSIXWriteError(message: "write failed: \(posixMessage())")
-        }
-        offset += written
-      }
-    }
   }
 
   private func syncDirectory(_ directory: URL) {
