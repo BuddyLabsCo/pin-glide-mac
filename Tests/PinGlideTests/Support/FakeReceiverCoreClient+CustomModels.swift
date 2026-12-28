@@ -6,16 +6,18 @@ extension FakeReceiverCoreClient {
   }
 
   func setExtractionEnabled(enabled: Bool) throws {
-    lock.withLock { state in
+    try lock.withLock { state in
       state.extractionChanges.append(enabled)
+      if let error = state.setExtractionEnabledError { throw error }
       state.settings = CoreSettingsSnapshot(
         enabled: enabled, source: state.settings.source, custom: state.settings.custom)
     }
   }
 
   func setModelSource(source: ModelSource) throws {
-    lock.withLock { state in
+    try lock.withLock { state in
       state.modelSources.append(source)
+      if let error = state.setModelSourceError { throw error }
       state.settings = CoreSettingsSnapshot(
         enabled: state.settings.enabled, source: source, custom: state.settings.custom)
     }
@@ -24,12 +26,27 @@ extension FakeReceiverCoreClient {
   func saveCustomModel(
     baseUrl: String, modelName: String, effort: String, newKey: String?
   ) throws {
-    let error = lock.withLock { state -> CoreError? in
+    try lock.withLock { state in
       state.savedCustomModels.append(
         SavedCustomModel(baseUrl: baseUrl, modelName: modelName, effort: effort, newKey: newKey))
-      return state.saveCustomModelError
+      if let error = state.saveCustomModelError { throw error }
+      let trimmedBaseUrl = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+      let trimmedModel = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+      let trimmedEffort = effort.trimmingCharacters(in: .whitespacesAndNewlines)
+      state.settings = CoreSettingsSnapshot(
+        enabled: state.settings.enabled,
+        source: state.settings.source,
+        custom: CustomModel(
+          baseUrl: trimmedBaseUrl,
+          modelName: trimmedModel,
+          reasoningEffort: trimmedEffort.isEmpty ? nil : effort,
+          hasSavedKey: true
+        )
+      )
+      if let newKey {
+        state.revealResult = newKey
+      }
     }
-    if let error { throw error }
   }
 
   func revealCustomKey(baseUrl: String) throws -> String {

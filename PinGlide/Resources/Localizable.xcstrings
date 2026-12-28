@@ -1599,6 +1599,23 @@
         }
       }
     },
+    "ai.api_key.placeholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter API Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入密钥"
+          }
+        }
+      }
+    },
     "ai.action.show": {
       "extractionState": "manual",
       "localizations": {

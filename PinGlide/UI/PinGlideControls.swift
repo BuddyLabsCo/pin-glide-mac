@@ -127,7 +127,8 @@ extension View {
   func pinGlideInput(
     isInvalid: Bool,
     isFocused: Bool,
-    font: Font = PinGlideTypography.body
+    font: Font = PinGlideTypography.body,
+    trailingPadding: CGFloat = 10
   ) -> some View {
     let borderColor =
       isInvalid
@@ -140,7 +141,8 @@ extension View {
       .textFieldStyle(.plain)
       .font(font)
       .foregroundStyle(PinGlideColor.textPrimary)
-      .padding(.horizontal, 10)
+      .padding(.leading, 10)
+      .padding(.trailing, trailingPadding)
       .frame(height: 30)
       .background(
         RoundedRectangle(cornerRadius: 7, style: .continuous)
