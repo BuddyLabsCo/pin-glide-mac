@@ -9,13 +9,14 @@ enum PairingSlotMode: Equatable, Sendable {
 struct PairingSlot: View {
   let localization: LocalizationController
   let reduceMotion: ReduceMotionObserver
+  let fallbackMode: PairingSlotMode
   let flow: MainFlowModel?
 
   @FocusState private var nameFieldFocused: Bool
   @State private var focusRequest = 0
 
   private var mode: PairingSlotMode {
-    flow?.mode ?? .enrollment
+    flow?.mode ?? fallbackMode
   }
 
   private var progress: PairingProgress {

@@ -26,12 +26,13 @@ extension MainFlowModel {
     if case .pendingEnrollment(let recovering) = reception.startup {
       startPairing(
         mode: recovering ? .recoverReceiver : .enrollment,
-        start: .resumePending
+        start: .resumePending,
+        initial: true
       )
     }
   }
 
-  func startPairing(mode: PairingSlotMode, start: PairingStart) {
+  func startPairing(mode: PairingSlotMode, start: PairingStart, initial: Bool = false) {
     self.mode = mode
     startupOperation = nil
     pendingStart = start
@@ -47,7 +48,7 @@ extension MainFlowModel {
       pendingStart = nil
       operation = started
       requestRoute(mode.route)
-      apply(operation: started)
+      apply(operation: started, initial: initial)
     } catch {
       operation = nil
       progress = .finished(.createFailed)
@@ -65,7 +66,7 @@ extension MainFlowModel {
 
   func syncPairingFromCore(isInitialAttach: Bool = false) {
     if let current = operation {
-      apply(operation: current)
+      apply(operation: current, initial: isInitialAttach)
     } else if mode == nil, let current = client.pairingOperation() ?? startupOperation {
       startupOperation = nil
       operation = current
@@ -76,7 +77,7 @@ extension MainFlowModel {
   }
 
   func apply(operation: any PairingOperationHandle, initial: Bool = false) {
-    if mode == nil || initial {
+    if mode == nil {
       mode = operation.pairingMode
     }
     let newProgress = operation.progress()

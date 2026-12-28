@@ -45,7 +45,7 @@ public enum PinGlideColor {
   public static let titlebarBackground = adaptive(
     light: 0xF5F9F8, dark: 0x232C2B, lightAlpha: 0.72, darkAlpha: 0.74)
   public static let windowBackgroundTint = adaptive(
-    light: 0xE8FBF6, dark: 0x123132, lightAlpha: 0.78, darkAlpha: 0.92)
+    light: 0xF7FAF9, dark: 0x1E2625, lightAlpha: 0.92, darkAlpha: 0.88)
 
   public static let popupBackground = adaptive(
     light: 0xFBFDFC, dark: 0x222C2B, lightAlpha: 0.86, darkAlpha: 0.84)

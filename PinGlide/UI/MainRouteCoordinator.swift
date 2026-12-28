@@ -63,7 +63,7 @@ public final class MainRouteCoordinator {
       self?.onWindowVisibilityChange?()
     }
     mainFlow?.prepareStartup(reception)
-    if let mainFlow, mainFlow.mode != nil, mainFlow.currentRoute != self.route {
+    if let mainFlow {
       self.route = mainFlow.currentRoute
     }
     mainFlow?.onRouteRequest = { [weak self] newRoute in

@@ -99,6 +99,8 @@ struct PairingStartupTests {
     #expect(enrollmentFlow.operation === enrollmentClient.pairingOperationHandle)
 
     let recoveryClient = FakeReceiverCoreClient()
+    recoveryClient.resumePendingHandle = FakePairingOperationHandle(
+      recoveringReceiver: true, enrollmentActive: false)
     let recoveryCoordinator = MainRouteCoordinator(
       route: .recoverReceiver,
       localization: makeTestLocalization(),

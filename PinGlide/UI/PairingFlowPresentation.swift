@@ -93,10 +93,6 @@ extension PairingOutcome {
       )
     }
   }
-
-  var problemLocalizationKey: String {
-    problemPresentation.localizationKey
-  }
 }
 
 extension SenderNameError {

@@ -42,25 +42,44 @@ struct MainWindowShellTests {
     #expect(window.title == "鹊信")
   }
 
-  @Test("Main window aligns traffic lights with the 44 pt custom titlebar")
+  @Test("Main window uses native toolbar chrome and keeps traffic lights centered")
   @MainActor
   func trafficLightAlignment() throws {
     let controller = MainWindowController(
       rootView: AnyView(Color.clear), contentSize: CGSize(width: 432, height: 540))
+    defer { controller.close() }
     let window = try #require(controller.window)
-    let close = try #require(window.standardWindowButton(.closeButton))
-    let container = try #require(close.superview?.superview)
-    let host = try #require(container.superview)
-    let centerFromTop =
-      host.bounds.height
-      - (container.frame.origin.y + close.frame.origin.y + close.frame.height / 2)
-    #expect(abs(centerFromTop - MainTitlebar.height / 2) < 1)
+    #expect(window.toolbar != nil)
+    #expect(window.toolbarStyle == .unifiedCompact)
+
+    controller.show()
+    window.layoutIfNeeded()
+    func centerFromTop() throws -> CGFloat {
+      let close = try #require(window.standardWindowButton(.closeButton))
+      let rect = close.convert(close.bounds, to: nil)
+      return window.frame.height - rect.midY
+    }
+    func nativeChromeHeight() -> CGFloat {
+      window.frame.height - window.contentLayoutRect.height
+    }
+
+    let initialCenter = try centerFromTop()
+    let initialChrome = nativeChromeHeight()
+    #expect(initialChrome > 32)
+    #expect(abs(initialCenter - initialChrome / 2) < 1)
 
     controller.setContentSize(CGSize(width: 396, height: 560))
-    let updatedCenterFromTop =
-      host.bounds.height
-      - (container.frame.origin.y + close.frame.origin.y + close.frame.height / 2)
-    #expect(abs(updatedCenterFromTop - MainTitlebar.height / 2) < 1)
+    window.layoutIfNeeded()
+    let resizedCenter = try centerFromTop()
+    let resizedChrome = nativeChromeHeight()
+    #expect(abs(resizedCenter - resizedChrome / 2) < 1)
+    #expect(abs(resizedCenter - initialCenter) < 1)
+
+    window.orderOut(nil)
+    window.orderFront(nil)
+    window.layoutIfNeeded()
+    let reopenedCenter = try centerFromTop()
+    #expect(abs(reopenedCenter - resizedChrome / 2) < 1)
   }
 
   @Test("MainRouteCoordinator shows, routes, and closes both window shells")

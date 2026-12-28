@@ -56,6 +56,30 @@ struct PairingResumeTests {
     #expect(client.startedPairingStarts == [.recoverReceiver])
   }
 
+  @Test("Back from a terminal problem screen clears the dead operation")
+  func backFromTerminalProblemClearsOperation() throws {
+    let harness = makeTestFlow(route: .addSender)
+    let client = harness.client
+    let flow = harness.flow
+    let handle = try startVisiblePairing(.addSender, client: client, flow: flow)
+    handle.progressValue = .finished(.expired)
+    client.emit(.refresh)
+    #expect(flow.progress == .finished(.expired))
+
+    flow.navigateBack()
+    #expect(flow.currentRoute == .devices)
+    #expect(flow.mode == nil)
+    #expect(flow.operation == nil)
+    #expect(flow.progress == nil)
+    #expect(flow.backgroundPairingMode == nil)
+
+    flow.startAddSender()
+    #expect(flow.currentRoute == .addSender)
+    #expect(flow.mode == .addSender)
+    #expect(flow.operation !== handle)
+    #expect(client.startedPairingStarts == [.addSender, .addSender])
+  }
+
   @Test("Reopening Main restores an active background Add a device view")
   func coordinatorReopenRestoresBackgroundAddSender() throws {
     let client = FakeReceiverCoreClient()

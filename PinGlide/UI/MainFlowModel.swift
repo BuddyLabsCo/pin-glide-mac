@@ -94,6 +94,10 @@ final class MainFlowModel {
       finishPairingToDevices()
       return
     }
+    if case .finished = progress {
+      finishPairingToDevices()
+      return
+    }
     requestRoute(.devices)
   }
 

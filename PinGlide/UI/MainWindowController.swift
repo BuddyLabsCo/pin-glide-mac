@@ -9,6 +9,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
   public var onClose: (() -> Void)?
   private let hostingView: NSHostingView<AnyView>
   nonisolated(unsafe) private var localizationObserver: NSObjectProtocol?
+  private static let toolbarIdentifier = NSToolbar.Identifier("com.buddylabs.pinglide.main")
 
   public convenience init(
     rootView: AnyView? = nil,
@@ -61,6 +62,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.titlebarAppearsTransparent = true
     window.titlebarSeparatorStyle = .none
     window.title = localization.localized("product.name")
+    let toolbar = NSToolbar(identifier: Self.toolbarIdentifier)
+    toolbar.displayMode = .iconOnly
+    toolbar.allowsUserCustomization = false
+    toolbar.autosavesConfiguration = false
+    window.toolbar = toolbar
+    window.toolbarStyle = .unifiedCompact
     window.delegate = self
     window.contentView = hosting
     applyFixedSize(contentSize)
@@ -90,7 +97,6 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
 
   public func show() {
     showWindow(nil)
-    alignTrafficLights()
     window?.makeKeyAndOrderFront(nil)
   }
 
@@ -122,17 +128,5 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     window.contentMaxSize = size
     window.setContentSize(size)
     window.standardWindowButton(.zoomButton)?.isEnabled = false
-    alignTrafficLights()
-  }
-
-  private func alignTrafficLights() {
-    guard let window,
-      let closeButton = window.standardWindowButton(.closeButton),
-      let container = closeButton.superview?.superview,
-      let host = container.superview
-    else { return }
-    let containerHeight = container.frame.height
-    let topOffset = max(0, (MainTitlebar.height - containerHeight) / 2)
-    container.frame.origin.y = host.bounds.height - containerHeight - topOffset
   }
 }

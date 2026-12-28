@@ -39,10 +39,23 @@ struct MainRootView: View {
         onGetStarted: {
           flow?.startEnrollment()
         })
-    case .pairing, .addSender, .recoverReceiver:
+    case .pairing:
       PairingSlot(
         localization: localization,
         reduceMotion: reduceMotion,
+        fallbackMode: .enrollment,
+        flow: flow)
+    case .addSender:
+      PairingSlot(
+        localization: localization,
+        reduceMotion: reduceMotion,
+        fallbackMode: .addSender,
+        flow: flow)
+    case .recoverReceiver:
+      PairingSlot(
+        localization: localization,
+        reduceMotion: reduceMotion,
+        fallbackMode: .recoverReceiver,
         flow: flow)
     case .devices:
       DevicesSlot(localization: localization)

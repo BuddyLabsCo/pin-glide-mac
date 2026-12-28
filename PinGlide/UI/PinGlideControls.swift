@@ -130,26 +130,75 @@ struct WindowCaretToEndBridge: NSViewRepresentable {
 
 final class WindowCaretToEndView: NSView {
   private var handledRequest = 0
-  private var task: Task<Void, Never>?
+  private var pendingRequest: Int?
+  private var observers: [NSObjectProtocol] = []
 
   func requestCaretToEnd(_ request: Int) {
     guard request != handledRequest else { return }
     handledRequest = request
-    task?.cancel()
-    task = Task { @MainActor [weak self] in
-      try? await Task.sleep(for: .milliseconds(1))
-      guard !Task.isCancelled, let self,
-        let window = self.window, window.isKeyWindow,
-        let editor = window.firstResponder as? NSTextView
-      else { return }
-      let length = (editor.string as NSString).length
-      editor.setSelectedRange(NSRange(location: length, length: 0))
+    pendingRequest = request
+    if attemptCaretToEnd() { return }
+    installObservers()
+    DispatchQueue.main.async { [weak self] in
+      self?.attemptCaretToEnd()
     }
   }
 
   func cancel() {
-    task?.cancel()
-    task = nil
+    pendingRequest = nil
+    removeObservers()
+  }
+
+  @discardableResult
+  private func attemptCaretToEnd() -> Bool {
+    guard pendingRequest != nil else { return false }
+    guard let window, window.isKeyWindow,
+      let editor = window.firstResponder as? NSTextView
+    else { return false }
+    let length = (editor.string as NSString).length
+    editor.setSelectedRange(NSRange(location: length, length: 0))
+    pendingRequest = nil
+    removeObservers()
+    return true
+  }
+
+  private func installObservers() {
+    guard observers.isEmpty else { return }
+    let center = NotificationCenter.default
+    if let window {
+      observers.append(
+        MainActorNotificationObserver.observe(
+          center: center,
+          name: NSWindow.didBecomeKeyNotification,
+          object: window
+        ) { [weak self] in
+          self?.attemptCaretToEnd()
+        })
+      observers.append(
+        MainActorNotificationObserver.observe(
+          center: center,
+          name: NSWindow.didUpdateNotification,
+          object: window
+        ) { [weak self] in
+          self?.attemptCaretToEnd()
+        })
+    }
+    observers.append(
+      MainActorNotificationObserver.observe(
+        center: center,
+        name: NSControl.textDidBeginEditingNotification,
+        object: nil
+      ) { [weak self] in
+        self?.attemptCaretToEnd()
+      })
+  }
+
+  private func removeObservers() {
+    let center = NotificationCenter.default
+    for observer in observers {
+      center.removeObserver(observer)
+    }
+    observers.removeAll()
   }
 
   override func viewDidMoveToWindow() {

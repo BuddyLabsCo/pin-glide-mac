@@ -138,8 +138,11 @@ struct PairingPresentationTests {
     #expect(PairingOutcome.keyConfirmed(.canceled).normalizedProblemOutcome == .canceled)
     #expect(PairingOutcome.keyConfirmed(.completed).normalizedProblemOutcome == .failed)
     #expect(
-      PairingOutcome.keyConfirmed(.expired).problemLocalizationKey == "pairing.problem.expired")
-    #expect(PairingOutcome.superseded.problemLocalizationKey == "pairing.problem.canceled")
+      PairingOutcome.keyConfirmed(.expired).problemPresentation.localizationKey
+        == "pairing.problem.expired")
+    #expect(
+      PairingOutcome.superseded.problemPresentation.localizationKey
+        == "pairing.problem.canceled")
 
     #expect(PairingSlotMode.enrollment.titleKey == "pairing.title")
     #expect(PairingSlotMode.addSender.titleKey == "pairing.add_device_title")

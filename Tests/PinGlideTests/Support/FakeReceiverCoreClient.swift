@@ -17,6 +17,7 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
     var handler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)?
     var commands: [ReceiverCoreCommand] = []
     var pairingOperation: FakePairingOperationHandle?
+    var resumePendingHandle: FakePairingOperationHandle?
     var latestOtp: FakeLatestOtpHandle?
     var poppedUndisplayable: [UInt64] = []
     var savedCustomModels: [SavedCustomModel] = []
@@ -67,6 +68,11 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
   var pairingOperationHandle: FakePairingOperationHandle? {
     get { lock.withLock { $0.pairingOperation } }
     set { lock.withLock { $0.pairingOperation = newValue } }
+  }
+
+  var resumePendingHandle: FakePairingOperationHandle? {
+    get { lock.withLock { $0.resumePendingHandle } }
+    set { lock.withLock { $0.resumePendingHandle = newValue } }
   }
 
   var latestOtpHandle: FakeLatestOtpHandle? {
@@ -209,6 +215,8 @@ final class FakeReceiverCoreClient: ReceiverCoreClient {
         created = FakePairingOperationHandle(addingSender: true, enrollmentActive: false)
       case .recoverReceiver:
         created = FakePairingOperationHandle(recoveringReceiver: true, enrollmentActive: false)
+      case .resumePending:
+        created = state.resumePendingHandle ?? FakePairingOperationHandle()
       default:
         created = FakePairingOperationHandle()
       }

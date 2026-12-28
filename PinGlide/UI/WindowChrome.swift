@@ -17,14 +17,16 @@ struct PinGlideWindowBackdrop: View {
 
 struct MainTitlebar: View {
   static let height: CGFloat = 44
+  static let contentHeight: CGFloat = 40
 
   let localization: LocalizationController
   var showsSettingsGear = false
   var onOpenSettings: (() -> Void)?
 
   var body: some View {
-    ZStack(alignment: .leading) {
+    ZStack(alignment: .topLeading) {
       TitlebarDragArea()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
       HStack(spacing: 7) {
         Image(nsImage: NSApp.applicationIconImage)
           .resizable()
@@ -50,6 +52,7 @@ struct MainTitlebar: View {
       }
       .padding(.leading, 78)
       .padding(.trailing, 8)
+      .frame(height: Self.contentHeight)
     }
     .frame(height: Self.height)
     .background(PinGlideColor.titlebarBackground)
