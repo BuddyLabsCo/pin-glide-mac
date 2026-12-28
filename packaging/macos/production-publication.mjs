@@ -5,7 +5,7 @@ import {
   readFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import { sha256Hex } from "../../scripts/quality/install-tools.mjs";
 import { requireOptionValue } from "../../scripts/quality/options.mjs";
 import {
@@ -34,6 +34,8 @@ export const GATEKEEPER_NOTICE = [
   "2. Open **System Settings › Privacy & Security**, scroll to the Security section, and click **Open Anyway** next to the Pin Glide message.",
   "3. Confirm **Open** in the Gatekeeper dialog. Pin Glide launches and opens normally from then on.",
   "",
+  "See [packaging/macos/README.md](https://github.com/BuddyLabsCo/pin-glide-mac/blob/main/packaging/macos/README.md) and [docs/distribution.md](https://github.com/BuddyLabsCo/pin-glide-mac/blob/main/docs/distribution.md) for details.",
+  "",
   "Developer ID builds are signed, notarized, and stapled, so they launch without this prompt and keep the same Keychain item across upgrades. Unsigned ad-hoc builds may prompt for Keychain access again after an upgrade because macOS identifies ad-hoc signed binaries by their build hash.",
 ].join("\n");
 
@@ -41,9 +43,19 @@ const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const SHA1_RE = /^[0-9a-f]{40}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 const SHA256SUMS_LINE_RE = /^([0-9a-f]{64})  ([^\n]+)\n$/;
+const VERIFIED_MARKER_RE =
+  /<!-- verified-candidate: tag=(\S+) commit=([0-9a-f]{40}) dmg-sha256=([0-9a-f]{64}) checksums-sha256=([0-9a-f]{64}) -->/;
 
 function isNotFound(error) {
   return /\b404\b|Not Found/i.test(String(error?.message ?? ""));
+}
+
+function normalizeSha256Digest(digest) {
+  if (typeof digest !== "string") return null;
+  const value = digest.trim().toLowerCase();
+  if (!value.startsWith("sha256:")) return null;
+  const hex = value.slice("sha256:".length);
+  return SHA256_RE.test(hex) ? hex : null;
 }
 
 export function extractChangelogSection(changelog, version) {
@@ -74,6 +86,37 @@ export function buildReleaseNotes({ changelog, version, mode }) {
   return `${notes}\n\n---\n\n${GATEKEEPER_NOTICE}`;
 }
 
+export function verifiedCandidateMarker({ tag, commitSha, digests }) {
+  const dmgName = Object.keys(digests).find(
+    (name) => name === DMG_FILENAMES.signed || name === DMG_FILENAMES.unsigned,
+  );
+  if (!dmgName || !digests[SHA256SUMS_NAME]) {
+    throw new Error("verified candidate marker requires dmg and SHA256SUMS.txt digests.");
+  }
+  if (!SHA1_RE.test(String(commitSha ?? ""))) {
+    throw new Error(`verified candidate marker requires a 40-character commit SHA (got '${commitSha}').`);
+  }
+  return `<!-- verified-candidate: tag=${tag} commit=${commitSha} dmg-sha256=${digests[dmgName]} checksums-sha256=${digests[SHA256SUMS_NAME]} -->`;
+}
+
+export function parseVerifiedCandidateMarker(body) {
+  const matches = [...String(body ?? "").matchAll(new RegExp(VERIFIED_MARKER_RE.source, "g"))];
+  if (matches.length !== 1) return null;
+  const match = matches[0];
+  return {
+    raw: match[0],
+    tag: match[1],
+    commitSha: match[2],
+    digests: {
+      [DMG_FILENAMES.signed]: null,
+      [DMG_FILENAMES.unsigned]: null,
+      [SHA256SUMS_NAME]: match[4],
+    },
+    dmgSha256: match[3],
+    checksumsSha256: match[4],
+  };
+}
+
 export function validateReleaseCandidate(candidate) {
   const violations = [];
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
@@ -85,22 +128,33 @@ export function validateReleaseCandidate(candidate) {
   }
   const expectedTag = typeof candidate.version === "string" ? `v${candidate.version}` : null;
   if (candidate.tag !== expectedTag) violations.push(`tag must be ${expectedTag}`);
-  if (typeof candidate.commit_sha !== "string" || !SHA1_RE.test(candidate.commit_sha)) {
-    violations.push("commit_sha must be a 40-character lowercase SHA");
+  if (typeof candidate.commit !== "string" || !SHA1_RE.test(candidate.commit)) {
+    violations.push("commit must be a 40-character lowercase SHA");
   }
-  if (candidate.mode !== "signed" && candidate.mode !== "unsigned") {
-    violations.push("mode must be signed or unsigned");
-  } else if (candidate.dmg_filename !== DMG_FILENAMES[candidate.mode]) {
-    violations.push(`dmg_filename must be ${DMG_FILENAMES[candidate.mode]} for mode ${candidate.mode}`);
+  if (candidate.signing_mode !== "signed" && candidate.signing_mode !== "unsigned") {
+    violations.push("signing_mode must be signed or unsigned");
+  } else if (candidate.dmg?.filename !== DMG_FILENAMES[candidate.signing_mode]) {
+    violations.push(
+      `dmg.filename must be ${DMG_FILENAMES[candidate.signing_mode]} for signing_mode ${candidate.signing_mode}`,
+    );
   }
-  if (typeof candidate.dmg_sha256 !== "string" || !SHA256_RE.test(candidate.dmg_sha256)) {
-    violations.push("dmg_sha256 must be a 64-character lowercase SHA-256");
+  if (typeof candidate.dmg?.sha256 !== "string" || !SHA256_RE.test(candidate.dmg.sha256)) {
+    violations.push("dmg.sha256 must be a 64-character lowercase SHA-256");
   }
-  if (candidate.checksum_filename !== SHA256SUMS_NAME) {
-    violations.push(`checksum_filename must be ${SHA256SUMS_NAME}`);
+  if (!Number.isSafeInteger(candidate.dmg?.size) || candidate.dmg.size <= 0) {
+    violations.push("dmg.size must be a positive integer");
   }
-  if (typeof candidate.checksum_sha256 !== "string" || !SHA256_RE.test(candidate.checksum_sha256)) {
-    violations.push("checksum_sha256 must be a 64-character lowercase SHA-256");
+  if (candidate.checksums?.filename !== SHA256SUMS_NAME) {
+    violations.push(`checksums.filename must be ${SHA256SUMS_NAME}`);
+  }
+  if (
+    typeof candidate.checksums?.sha256 !== "string" ||
+    !SHA256_RE.test(candidate.checksums.sha256)
+  ) {
+    violations.push("checksums.sha256 must be a 64-character lowercase SHA-256");
+  }
+  if (!Number.isSafeInteger(candidate.checksums?.size) || candidate.checksums.size <= 0) {
+    violations.push("checksums.size must be a positive integer");
   }
   if (violations.length > 0) {
     throw new Error(
@@ -129,43 +183,63 @@ export function verifyCandidateFiles({
   if (expectedTag && candidate.tag !== expectedTag) {
     throw new Error(`release-candidate.json tag ${candidate.tag} does not match expected ${expectedTag}`);
   }
-  if (expectedCommitSha && candidate.commit_sha !== expectedCommitSha) {
+  if (expectedCommitSha && candidate.commit !== expectedCommitSha) {
     throw new Error(
-      `release-candidate.json commit_sha ${candidate.commit_sha} does not match expected ${expectedCommitSha}`,
+      `release-candidate.json commit ${candidate.commit} does not match expected ${expectedCommitSha}`,
     );
   }
-  const dmgPath = join(candidateDir, candidate.dmg_filename);
-  const checksumPath = join(candidateDir, candidate.checksum_filename);
-  if (!existsSync(dmgPath)) throw new Error(`Release candidate is missing ${candidate.dmg_filename}`);
-  if (!existsSync(checksumPath)) throw new Error(`Release candidate is missing ${candidate.checksum_filename}`);
-  const checksumText = readFileSync(checksumPath, "utf8");
-  const expectedChecksumText = `${candidate.dmg_sha256}  ${candidate.dmg_filename}\n`;
-  if (checksumText !== expectedChecksumText) {
-    throw new Error("SHA256SUMS.txt must be exactly one two-space line matching release-candidate.json");
-  }
-  const actualDmgSha = sha256Hex(readFileSync(dmgPath));
-  if (actualDmgSha !== candidate.dmg_sha256) {
-    throw new Error(
-      `DMG SHA-256 mismatch: release-candidate.json has ${candidate.dmg_sha256}, file has ${actualDmgSha}`,
-    );
-  }
-  const actualChecksumSha = sha256Hex(Buffer.from(checksumText, "utf8"));
-  if (actualChecksumSha !== candidate.checksum_sha256) {
-    throw new Error(
-      `SHA256SUMS.txt SHA-256 mismatch: release-candidate.json has ${candidate.checksum_sha256}, file has ${actualChecksumSha}`,
-    );
-  }
+  const dmgPath = join(candidateDir, candidate.dmg.filename);
+  const checksumPath = join(candidateDir, candidate.checksums.filename);
+  verifyCandidateFileContents({ candidate, dmgPath, checksumPath });
   return {
     candidate,
     files: {
-      [candidate.dmg_filename]: dmgPath,
-      [candidate.checksum_filename]: checksumPath,
+      [candidate.dmg.filename]: dmgPath,
+      [candidate.checksums.filename]: checksumPath,
     },
     digests: {
-      [candidate.dmg_filename]: candidate.dmg_sha256,
-      [candidate.checksum_filename]: candidate.checksum_sha256,
+      [candidate.dmg.filename]: candidate.dmg.sha256,
+      [candidate.checksums.filename]: candidate.checksums.sha256,
     },
   };
+}
+
+function assertFileDigestAndSize({ label, bytes, expectedSha, expectedSize }) {
+  const actualSha = sha256Hex(bytes);
+  if (actualSha !== expectedSha) {
+    throw new Error(
+      `${label} SHA-256 mismatch: release-candidate.json has ${expectedSha}, file has ${actualSha}`,
+    );
+  }
+  if (bytes.length !== expectedSize) {
+    throw new Error(
+      `${label} size mismatch: release-candidate.json has ${expectedSize}, file has ${bytes.length}`,
+    );
+  }
+}
+
+function verifyCandidateFileContents({ candidate, dmgPath, checksumPath }) {
+  if (!existsSync(dmgPath)) throw new Error(`Release candidate is missing ${candidate.dmg.filename}`);
+  if (!existsSync(checksumPath)) {
+    throw new Error(`Release candidate is missing ${candidate.checksums.filename}`);
+  }
+  const checksumText = readFileSync(checksumPath, "utf8");
+  const expectedChecksumText = `${candidate.dmg.sha256}  ${candidate.dmg.filename}\n`;
+  if (checksumText !== expectedChecksumText) {
+    throw new Error("SHA256SUMS.txt must be exactly one two-space line matching release-candidate.json");
+  }
+  assertFileDigestAndSize({
+    label: "DMG",
+    bytes: readFileSync(dmgPath),
+    expectedSha: candidate.dmg.sha256,
+    expectedSize: candidate.dmg.size,
+  });
+  assertFileDigestAndSize({
+    label: "SHA256SUMS.txt",
+    bytes: Buffer.from(checksumText, "utf8"),
+    expectedSha: candidate.checksums.sha256,
+    expectedSize: candidate.checksums.size,
+  });
 }
 
 export function parseTwoSpaceChecksum(text) {
@@ -177,9 +251,8 @@ export function parseTwoSpaceChecksum(text) {
 }
 
 async function remoteAssetSha256(asset, { repo, client }) {
-  if (typeof asset.digest === "string" && asset.digest.startsWith("sha256:")) {
-    return asset.digest.slice("sha256:".length).toLowerCase();
-  }
+  const digest = normalizeSha256Digest(asset.digest);
+  if (digest) return digest;
   const bytes = await client.downloadAsset({ repo, assetId: asset.id, asset });
   return sha256Hex(bytes);
 }
@@ -193,6 +266,11 @@ export async function verifyReleaseAssetDigests({ repo, release, expectedDigests
     if (!asset) {
       violations.push(`release asset ${filename} is missing`);
       continue;
+    }
+    if (asset.state !== "uploaded") {
+      violations.push(
+        `release asset ${filename} state must be "uploaded" (found ${JSON.stringify(asset.state ?? null)})`,
+      );
     }
     const actual = await remoteAssetSha256(asset, { repo, client });
     resolved[filename] = actual;
@@ -220,7 +298,18 @@ async function verifyDraftAssetsFromRelease({ repo, release, mode, client }) {
       `Draft release is missing ${checksumAsset ? dmgFilename : SHA256SUMS_NAME}; a verified release candidate artifact is required to rebuild.`,
     );
   }
-  const checksumBytes = await client.downloadAsset({ repo, assetId: checksumAsset.id, asset: checksumAsset });
+  for (const asset of [checksumAsset, dmgAsset]) {
+    if (asset.state !== "uploaded") {
+      throw new Error(
+        `Draft release asset ${asset.name} is not uploaded (state ${JSON.stringify(asset.state ?? null)}).`,
+      );
+    }
+  }
+  const checksumBytes = await client.downloadAsset({
+    repo,
+    assetId: checksumAsset.id,
+    asset: checksumAsset,
+  });
   const checksumSha = sha256Hex(checksumBytes);
   const checksumDigest = await remoteAssetSha256(checksumAsset, { repo, client });
   if (checksumDigest !== checksumSha) {
@@ -256,7 +345,19 @@ export function findReleaseForTag(releases, tag) {
   return releases.find((release) => release.tag_name === tag) ?? null;
 }
 
-export function determineProductionPlan({ release, candidateArtifactExists }) {
+export async function listReleases({ repo, client }) {
+  const releases = [];
+  let page = 1;
+  while (true) {
+    const batch = await client.get(`/repos/${repo}/releases?per_page=100&page=${page}`);
+    if (!Array.isArray(batch)) throw new Error("GitHub releases response must be an array.");
+    releases.push(...batch);
+    if (batch.length < 100) return releases;
+    page += 1;
+  }
+}
+
+export function determineProductionPlan({ release, candidateArtifactExists: hasArtifact }) {
   if (release && release.draft === false) {
     return { plan: PLAN_SKIP, reason: "release is already published" };
   }
@@ -265,15 +366,38 @@ export function determineProductionPlan({ release, candidateArtifactExists }) {
     const complete =
       names.has(SHA256SUMS_NAME) &&
       (names.has(DMG_FILENAMES.signed) || names.has(DMG_FILENAMES.unsigned));
-    if (complete || candidateArtifactExists) {
+    if (complete || hasArtifact) {
       return { plan: PLAN_RECOVER, reason: "draft release or verified candidate artifact exists" };
     }
-    return { plan: PLAN_BUILD, reason: "draft release is incomplete and no candidate artifact exists" };
+    throw new Error(
+      `Incomplete draft release for ${release.tag_name ?? "release"} has no recoverable candidate artifact; refusing to rebuild over it.`,
+    );
   }
-  if (candidateArtifactExists) {
+  if (hasArtifact) {
     return { plan: PLAN_RECOVER, reason: "verified candidate artifact exists" };
   }
   return { plan: PLAN_BUILD, reason: "no release, draft, or candidate artifact exists" };
+}
+
+export function matchMergedReleaseProposalPull({ pulls, repo, commitSha, baseBranch = DEFAULT_RELEASE_BRANCH }) {
+  if (!Array.isArray(pulls)) {
+    throw new Error("GitHub commit pulls response was not an array.");
+  }
+  const isAutoReleaseMerge = (pull) =>
+    Boolean(
+      pull &&
+        pull.merged_at &&
+        pull.base?.ref === baseBranch &&
+        pull.head?.ref === "auto-release",
+    );
+  const exact = pulls.find(
+    (pull) =>
+      isAutoReleaseMerge(pull) &&
+      pull.base?.repo?.full_name === repo &&
+      pull.head?.repo?.full_name === repo &&
+      pull.merge_commit_sha === commitSha,
+  );
+  return { exact: exact ?? null, candidates: pulls.filter(isAutoReleaseMerge) };
 }
 
 export async function verifyMergedReleaseProposalCommit({
@@ -286,57 +410,34 @@ export async function verifyMergedReleaseProposalCommit({
     throw new Error(`Invalid commit SHA '${commitSha}' for production release configuration.`);
   }
   const pulls = await client.get(`/repos/${repo}/commits/${commitSha}/pulls`);
-  if (!Array.isArray(pulls)) {
-    throw new Error("GitHub commit pulls response was not an array.");
-  }
-  const match = pulls.find(
-    (pull) =>
-      pull &&
-      pull.merged_at &&
-      pull.base?.ref === baseBranch &&
-      pull.base?.repo?.full_name === repo &&
-      pull.head?.ref === "auto-release" &&
-      pull.head?.repo?.full_name === repo &&
-      pull.merge_commit_sha === commitSha,
-  );
-  if (!match) {
+  const { exact } = matchMergedReleaseProposalPull({ pulls, repo, commitSha, baseBranch });
+  if (!exact) {
     throw new Error(
       `Commit ${commitSha} is not the exact merged same-repo auto-release -> ${baseBranch} Release Proposal commit.`,
     );
   }
-  return match;
+  return exact;
 }
 
-async function listConfiguredNames({ client, path }) {
-  try {
-    const response = await client.get(path);
-    const entries = response?.variables ?? response?.secrets ?? [];
-    return entries.map((entry) => entry.name).filter(Boolean);
-  } catch (error) {
-    if (isNotFound(error)) return [];
-    throw error;
-  }
+function isTruthyConfigFlag(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim().toLowerCase();
+  return trimmed !== "" && trimmed !== "false" && trimmed !== "0";
 }
 
-export async function assertEnvironmentScopedConfig({
-  repo,
-  org = repo.split("/")[0],
-  client,
+export function assertEnvironmentScopedValues({
+  env = process.env,
   forbiddenNames = PRODUCTION_SECRET_NAMES,
-}) {
-  const forbidden = new Set(forbiddenNames);
-  const queries = [
-    { label: "repository variables", path: `/repos/${repo}/actions/variables?per_page=100` },
-    { label: "repository secrets", path: `/repos/${repo}/actions/secrets?per_page=100` },
-    { label: "organization variables", path: `/orgs/${org}/actions/variables?per_page=100` },
-    { label: "organization secrets", path: `/orgs/${org}/actions/secrets?per_page=100` },
-  ];
+} = {}) {
   const violations = [];
-  for (const query of queries) {
-    const names = await listConfiguredNames({ client, path: query.path });
-    for (const name of names) {
-      if (forbidden.has(name)) {
-        violations.push(`forbidden ${query.label} entry '${name}'`);
+  for (const name of forbiddenNames) {
+    for (const [prefix, label] of [
+      ["PINGLIDE_UNSCOPED_VAR_", "variable"],
+      ["PINGLIDE_UNSCOPED_SECRET_", "secret"],
+    ]) {
+      const key = `${prefix}${name}`;
+      if (isTruthyConfigFlag(env[key])) {
+        violations.push(`forbidden repo/org-scoped ${label} '${name}'`);
       }
     }
   }
@@ -345,93 +446,176 @@ export async function assertEnvironmentScopedConfig({
       `Configuration must be scoped to the GitHub Environment; repo/org-scoped entries are rejected:\n${violations.map((line) => `- ${line}`).join("\n")}`,
     );
   }
-  return { ok: true, checked: queries.map((query) => query.label) };
+  return { ok: true };
 }
 
-export async function candidateArtifactExists({ repo, client }) {
+export async function candidateArtifactExists({ repo, client, runId }) {
+  if (!runId) return false;
   const response = await client.get(
-    `/repos/${repo}/actions/artifacts?name=${CANDIDATE_ARTIFACT_NAME}&per_page=100`,
+    `/repos/${repo}/actions/runs/${runId}/artifacts?name=${CANDIDATE_ARTIFACT_NAME}&per_page=100`,
   );
   const artifacts = response?.artifacts ?? [];
   return artifacts.some((artifact) => !artifact.expired && artifact.name === CANDIDATE_ARTIFACT_NAME);
 }
 
+export async function tagRefExists({ repo, tag, client }) {
+  try {
+    await client.get(`/repos/${repo}/git/ref/tags/${tag}`);
+    return true;
+  } catch (error) {
+    if (isNotFound(error)) return false;
+    throw error;
+  }
+}
+
+async function tagCommitSha({ repo, tag, client }) {
+  const ref = await client.get(`/repos/${repo}/git/ref/tags/${tag}`);
+  if (ref?.object?.type === "tag") {
+    const tagObject = await client.get(`/repos/${repo}/git/tags/${ref.object.sha}`);
+    return tagObject?.object?.sha ?? null;
+  }
+  return ref?.object?.sha ?? null;
+}
+
+export async function verifyPublishedRelease({
+  repo,
+  release,
+  version,
+  tag,
+  commitSha = null,
+  changelog,
+  client,
+}) {
+  const names = (release.assets ?? []).map((asset) => asset.name);
+  const dmgName = names.find(
+    (name) => name === DMG_FILENAMES.signed || name === DMG_FILENAMES.unsigned,
+  );
+  if (!dmgName) throw new Error(`Published release ${tag} is missing a recognized DMG asset.`);
+  const mode = dmgName === DMG_FILENAMES.signed ? "signed" : "unsigned";
+  const marker = parseVerifiedCandidateMarker(release.body);
+  if (!marker) throw new Error(`Published release ${tag} is missing the verified-candidate marker.`);
+  if (marker.tag !== tag) {
+    throw new Error(`Published release marker tag ${marker.tag} does not match ${tag}.`);
+  }
+  const expectedCommit = commitSha ?? marker.commitSha;
+  if (marker.commitSha !== expectedCommit) {
+    throw new Error(
+      `Published release marker commit ${marker.commitSha} does not match expected ${expectedCommit}.`,
+    );
+  }
+  const tagCommit = await tagCommitSha({ repo, tag, client });
+  if (tagCommit !== expectedCommit) {
+    throw new Error(
+      `Tag ${tag} points to ${tagCommit ?? "<missing>"}, expected commit ${expectedCommit}.`,
+    );
+  }
+  const expectedDigests = {
+    [dmgName]: marker.dmgSha256,
+    [SHA256SUMS_NAME]: marker.checksumsSha256,
+  };
+  if (JSON.stringify(names.slice().sort()) !== JSON.stringify(Object.keys(expectedDigests).sort())) {
+    throw new Error(
+      `Published release ${tag} must contain exactly two assets (${Object.keys(expectedDigests).join(", ")}).`,
+    );
+  }
+  await verifyReleaseAssetDigests({ repo, release, expectedDigests, client });
+  const expectedBody = `${buildReleaseNotes({ changelog, version, mode })}\n\n${marker.raw}`;
+  if (release.body !== expectedBody) {
+    throw new Error(`Published release ${tag} notes do not match CHANGELOG.md and verified-candidate marker.`);
+  }
+  return { status: "already-published", verified: true, releaseId: release.id, tag, mode };
+}
+
 export async function configureProductionRelease({
   repo,
-  org = repo.split("/")[0],
   commitSha,
   rootDir = DEFAULT_ROOT,
   client,
   baseBranch = DEFAULT_RELEASE_BRANCH,
+  env = process.env,
 }) {
   if (!SHA1_RE.test(String(commitSha ?? ""))) {
     throw new Error(`Invalid commit SHA '${commitSha}' for production release configuration.`);
   }
-  const pulls = await client.get(`/repos/${repo}/commits/${commitSha}/pulls`);
-  if (!Array.isArray(pulls)) {
-    throw new Error("GitHub commit pulls response was not an array.");
+  if (!/^[^/]+\/[^/]+$/.test(String(repo ?? ""))) {
+    throw new Error(`Invalid repository '${repo}' (expected owner/name).`);
   }
-  const isAutoReleaseMerge = (pull) =>
-    Boolean(
-      pull &&
-        pull.merged_at &&
-        pull.base?.ref === baseBranch &&
-        pull.head?.ref === "auto-release",
-    );
-  const exactMatch = pulls.find(
-    (pull) =>
-      isAutoReleaseMerge(pull) &&
-      pull.base?.repo?.full_name === repo &&
-      pull.head?.repo?.full_name === repo &&
-      pull.merge_commit_sha === commitSha,
-  );
+  const pulls = await client.get(`/repos/${repo}/commits/${commitSha}/pulls`);
+  const { exact } = matchMergedReleaseProposalPull({ pulls, repo, commitSha, baseBranch });
   const version = parseVersionXcconfig(
     readFileSync(join(rootDir, "Config", "Version.xcconfig"), "utf8"),
   );
   const tag = `v${version}`;
-  if (!exactMatch) {
-    if (pulls.some(isAutoReleaseMerge)) {
-      throw new Error(
-        `Commit ${commitSha} is not the exact merged same-repo auto-release -> ${baseBranch} Release Proposal commit.`,
-      );
-    }
+  if (!exact) {
     return {
-      plan: PLAN_SKIP,
+      run: false,
       reason: "commit is not a merged Release Proposal",
       version,
       tag,
       commit_sha: commitSha,
     };
   }
-  await assertEnvironmentScopedConfig({ repo, org, client });
-  const releases = await client.get(`/repos/${repo}/releases?per_page=100`);
-  const release = findReleaseForTag(releases, tag);
-  const hasArtifact = await candidateArtifactExists({ repo, client });
+  assertEnvironmentScopedValues({ env, forbiddenNames: PRODUCTION_SECRET_NAMES });
+  return { run: true, version, tag, commit_sha: commitSha };
+}
+
+export async function prepareProductionRelease({
+  repo,
+  version,
+  tag = `v${version}`,
+  commitSha,
+  rootDir = DEFAULT_ROOT,
+  runId = process.env.GITHUB_RUN_ID,
+  client,
+}) {
+  const expectedTag = `v${version}`;
+  if (tag !== expectedTag) throw new Error(`Release tag '${tag}' must equal ${expectedTag}.`);
+  const changelog = readFileSync(join(rootDir, "CHANGELOG.md"), "utf8");
+  extractChangelogSection(changelog, version);
+  const releases = await listReleases({ repo, client });
+  const release = findReleaseForTag(releases, expectedTag);
+  if (release && release.draft === false) {
+    await verifyPublishedRelease({
+      repo,
+      release: await client.get(`/repos/${repo}/releases/${release.id}`),
+      version,
+      tag: expectedTag,
+      commitSha,
+      changelog,
+      client,
+    });
+    return { plan: PLAN_SKIP, reason: "published release is complete and verified", version, tag: expectedTag, commit_sha: commitSha };
+  }
+  if (release && release.draft === true && release.target_commitish && commitSha && release.target_commitish !== commitSha) {
+    throw new Error(
+      `Existing draft ${expectedTag} targets ${release.target_commitish}, expected ${commitSha}.`,
+    );
+  }
+  if (!release && (await tagRefExists({ repo, tag: expectedTag, client }))) {
+    throw new Error(
+      `Stray tag ${expectedTag} exists without a matching Release; resolve it before releasing.`,
+    );
+  }
+  const hasArtifact = await candidateArtifactExists({ repo, runId, client });
   const decision = determineProductionPlan({ release, candidateArtifactExists: hasArtifact });
   return {
     plan: decision.plan,
     reason: decision.reason,
     version,
-    tag,
+    tag: expectedTag,
     commit_sha: commitSha,
   };
 }
 
-function resolvePublicationMode({
-  existing,
-  candidateInfo,
-  requestedMode,
-  version,
-  tag,
-  commitSha,
-}) {
+function resolvePublicationMode({ existing, candidateInfo, requestedMode, tag, commitSha }) {
   if (candidateInfo) {
-    if (requestedMode && requestedMode !== candidateInfo.candidate.mode) {
+    const mode = candidateInfo.candidate.signing_mode;
+    if (requestedMode && requestedMode !== mode) {
       throw new Error(
-        `Requested mode '${requestedMode}' does not match release-candidate.json mode '${candidateInfo.candidate.mode}'.`,
+        `Requested mode '${requestedMode}' does not match release-candidate.json signing_mode '${mode}'.`,
       );
     }
-    return candidateInfo.candidate.mode;
+    return mode;
   }
   if (!existing) {
     throw new Error(
@@ -457,6 +641,28 @@ function resolvePublicationMode({
   return mode;
 }
 
+async function assertUploadedAssetDigest({
+  asset,
+  filename,
+  expected,
+  repo,
+  client,
+  label,
+}) {
+  if (!asset) throw new Error(`${label} ${filename} is missing from draft release.`);
+  if (asset.state !== "uploaded") {
+    throw new Error(
+      `${label} ${filename} state must be "uploaded" (found ${JSON.stringify(asset.state ?? null)}).`,
+    );
+  }
+  const remoteSha = await remoteAssetSha256(asset, { repo, client });
+  if (remoteSha !== expected) {
+    throw new Error(
+      `${label} ${filename} SHA-256 mismatch: expected ${expected}, got ${remoteSha}.`,
+    );
+  }
+}
+
 async function ensureCandidateAssets({
   repo,
   releaseId,
@@ -469,21 +675,26 @@ async function ensureCandidateAssets({
   let currentRelease = release;
   for (const [filename, filePath] of Object.entries(candidateInfo.files)) {
     const expected = expectedDigests[filename];
-    const matchingAsset = (currentRelease.assets ?? []).find((asset) => asset.name === filename);
+    let matchingAsset = (currentRelease.assets ?? []).find((asset) => asset.name === filename);
+    if (matchingAsset && matchingAsset.state === "starter") {
+      await client.deleteAsset({ repo, assetId: matchingAsset.id });
+      currentRelease = await client.get(`/repos/${repo}/releases/${releaseId}`);
+      matchingAsset = (currentRelease.assets ?? []).find((asset) => asset.name === filename);
+      log(`Deleted 0-byte starter placeholder for ${filename}.`);
+    }
     if (matchingAsset) {
-      const remoteSha = await remoteAssetSha256(matchingAsset, { repo, client });
-      if (remoteSha !== expected) {
-        throw new Error(
-          `Existing draft asset ${filename} does not match release-candidate.json (expected ${expected}, got ${remoteSha}).`,
-        );
-      }
+      await assertUploadedAssetDigest({
+        asset: matchingAsset,
+        filename,
+        expected,
+        repo,
+        client,
+        label: "Existing draft asset",
+      });
       continue;
     }
     const uploaded = await client.uploadAsset({ repo, releaseId, filePath, filename });
-    const uploadedSha =
-      uploaded && typeof uploaded.digest === "string"
-        ? String(uploaded.digest).replace(/^sha256:/, "")
-        : null;
+    const uploadedSha = normalizeSha256Digest(uploaded?.digest);
     if (uploadedSha && uploadedSha !== expected) {
       throw new Error(
         `Uploaded asset ${filename} digest mismatch: expected ${expected}, got ${uploadedSha}.`,
@@ -491,15 +702,14 @@ async function ensureCandidateAssets({
     }
     currentRelease = await client.get(`/repos/${repo}/releases/${releaseId}`);
     const refreshedAsset = (currentRelease.assets ?? []).find((asset) => asset.name === filename);
-    if (!refreshedAsset) {
-      throw new Error(`Uploaded asset ${filename} is missing from draft release ${releaseId}.`);
-    }
-    const remoteSha = await remoteAssetSha256(refreshedAsset, { repo, client });
-    if (remoteSha !== expected) {
-      throw new Error(
-        `Uploaded asset ${filename} SHA-256 mismatch: expected ${expected}, got ${remoteSha}.`,
-      );
-    }
+    await assertUploadedAssetDigest({
+      asset: refreshedAsset,
+      filename,
+      expected,
+      repo,
+      client,
+      label: "Uploaded asset",
+    });
     log(`Uploaded and verified ${filename}.`);
   }
   return currentRelease;
@@ -523,6 +733,53 @@ async function verifyAndFinalizeRelease({ repo, releaseId, expectedDigests, clie
   return actualNames;
 }
 
+function validatePublishRequest({ repo, version, tag }) {
+  if (!/^[^/]+\/[^/]+$/.test(String(repo ?? ""))) {
+    throw new Error(`Invalid repository '${repo}' (expected owner/name).`);
+  }
+  if (!SEMVER_RE.test(String(version ?? ""))) {
+    throw new Error(`Invalid release version '${version}'.`);
+  }
+  const expectedTag = `v${version}`;
+  if (tag !== expectedTag) {
+    throw new Error(`Release tag '${tag}' must equal ${expectedTag}.`);
+  }
+  return expectedTag;
+}
+
+async function resolveExpectedDigests({ repo, existing, candidateInfo, mode, client }) {
+  if (candidateInfo) return candidateInfo.digests;
+  const derived = await verifyDraftAssetsFromRelease({
+    repo,
+    release: existing,
+    mode,
+    client,
+  });
+  return derived.digests;
+}
+
+async function upsertDraftRelease({ repo, existing, tag, commit, notes, client, log }) {
+  if (!existing) {
+    const created = await client.post(`/repos/${repo}/releases`, {
+      tag_name: tag,
+      target_commitish: commit,
+      name: `Pin Glide ${tag}`,
+      body: notes,
+      draft: true,
+      prerelease: false,
+    });
+    if (!created || created.draft !== true) {
+      throw new Error("Creating a draft release did not return a draft release.");
+    }
+    log(`Created draft release ${tag} (id ${created.id}).`);
+    return created;
+  }
+  if (existing.body !== notes) {
+    await client.patch(`/repos/${repo}/releases/${existing.id}`, { body: notes });
+  }
+  return client.get(`/repos/${repo}/releases/${existing.id}`);
+}
+
 export async function publishImmutableRelease({
   repo,
   version,
@@ -535,24 +792,27 @@ export async function publishImmutableRelease({
   rootDir = DEFAULT_ROOT,
   log = () => {},
 }) {
-  if (!/^[^/]+\/[^/]+$/.test(String(repo ?? ""))) {
-    throw new Error(`Invalid repository '${repo}' (expected owner/name).`);
-  }
-  if (!SEMVER_RE.test(String(version ?? ""))) {
-    throw new Error(`Invalid release version '${version}'.`);
-  }
-  const expectedTag = `v${version}`;
-  if (tag !== expectedTag) {
-    throw new Error(`Release tag '${tag}' must equal ${expectedTag}.`);
-  }
+  const expectedTag = validatePublishRequest({ repo, version, tag });
   const releaseNotesSource = changelog ?? readFileSync(join(rootDir, "CHANGELOG.md"), "utf8");
-  const releases = await client.get(`/repos/${repo}/releases?per_page=100`);
-  let existing = findReleaseForTag(releases, expectedTag);
+  const releases = await listReleases({ repo, client });
+  const existing = findReleaseForTag(releases, expectedTag);
   if (existing && existing.draft === false) {
-    log(`Release ${expectedTag} is already published; nothing to do.`);
-    return { status: "already-published", releaseId: existing.id, tag: expectedTag };
+    log(`Release ${expectedTag} is already published; verifying completeness.`);
+    return verifyPublishedRelease({
+      repo,
+      release: await client.get(`/repos/${repo}/releases/${existing.id}`),
+      version,
+      tag: expectedTag,
+      commitSha,
+      changelog: releaseNotesSource,
+      client,
+    });
   }
-
+  if (!existing && (await tagRefExists({ repo, tag: expectedTag, client }))) {
+    throw new Error(
+      `Stray tag ${expectedTag} exists without a matching Release; resolve it before releasing.`,
+    );
+  }
   const candidateInfo = candidateDir
     ? verifyCandidateFiles({
         candidateDir,
@@ -565,49 +825,54 @@ export async function publishImmutableRelease({
     existing,
     candidateInfo,
     requestedMode: mode,
-    version,
     tag: expectedTag,
     commitSha,
   });
-  const notes = buildReleaseNotes({ changelog: releaseNotesSource, version, mode: resolvedMode });
-  if (!existing) {
-    existing = await client.post(`/repos/${repo}/releases`, {
-      tag_name: expectedTag,
-      target_commitish: commitSha ?? undefined,
-      name: `Pin Glide ${expectedTag}`,
-      body: notes,
-      draft: true,
-      prerelease: false,
-    });
-    if (!existing || existing.draft !== true) {
-      throw new Error("Creating a draft release did not return a draft release.");
-    }
-    log(`Created draft release ${expectedTag} (id ${existing.id}).`);
-  } else if (existing.body !== notes) {
-    existing = await client.patch(`/repos/${repo}/releases/${existing.id}`, { body: notes });
+  const resolvedCommit = candidateInfo?.candidate.commit ?? commitSha ?? existing?.target_commitish ?? null;
+  if (existing?.target_commitish && resolvedCommit && existing.target_commitish !== resolvedCommit) {
+    throw new Error(
+      `Existing draft ${expectedTag} targets ${existing.target_commitish}, expected ${resolvedCommit}.`,
+    );
   }
-  const releaseId = existing.id;
+  const expectedDigests = await resolveExpectedDigests({
+    repo,
+    existing,
+    candidateInfo,
+    mode: resolvedMode,
+    client,
+  });
+  const marker = verifiedCandidateMarker({
+    tag: expectedTag,
+    commitSha: resolvedCommit,
+    digests: expectedDigests,
+  });
+  const notes = `${buildReleaseNotes({
+    changelog: releaseNotesSource,
+    version,
+    mode: resolvedMode,
+  })}\n\n${marker}`;
+  const draftRelease = await upsertDraftRelease({
+    repo,
+    existing,
+    tag: expectedTag,
+    commit: resolvedCommit,
+    notes,
+    client,
+    log,
+  });
+  const releaseId = draftRelease.id;
 
-  let expectedDigests;
   if (candidateInfo) {
-    expectedDigests = candidateInfo.digests;
-    existing = await ensureCandidateAssets({
+    await ensureCandidateAssets({
       repo,
       releaseId,
-      release: existing,
+      release: draftRelease,
       candidateInfo,
       expectedDigests,
       client,
       log,
     });
   } else {
-    const derived = await verifyDraftAssetsFromRelease({
-      repo,
-      release: existing,
-      mode: resolvedMode,
-      client,
-    });
-    expectedDigests = derived.digests;
     log(`Recovered verified draft assets for ${expectedTag} without rebuilding.`);
   }
 
@@ -630,6 +895,7 @@ export async function publishImmutableRelease({
 
 export function createGhClient({ run = defaultRun, gh = "gh", spawn = spawnSync } = {}) {
   const parseJson = (output) => {
+    if (!String(output ?? "").trim()) return null;
     try {
       return JSON.parse(output);
     } catch (error) {
@@ -653,6 +919,13 @@ export function createGhClient({ run = defaultRun, gh = "gh", spawn = spawnSync 
         run(gh, ["api", "--method", "PATCH", path, "--input", "-"], {
           capture: true,
           input: JSON.stringify(body),
+        }),
+      );
+    },
+    async deleteAsset({ repo, assetId }) {
+      return parseJson(
+        run(gh, ["api", "--method", "DELETE", `/repos/${repo}/releases/assets/${assetId}`], {
+          capture: true,
         }),
       );
     },
@@ -686,9 +959,7 @@ export function createGhClient({ run = defaultRun, gh = "gh", spawn = spawnSync 
       );
       if (result.error) throw result.error;
       if (result.status !== 0) {
-        throw new Error(
-          `gh api asset download failed: ${String(result.stderr ?? "").trim()}`,
-        );
+        throw new Error(`gh api asset download failed: ${String(result.stderr ?? "").trim()}`);
       }
       return Buffer.from(result.stdout);
     },
@@ -702,24 +973,24 @@ function writeGithubOutputs(filePath, outputs) {
   if (filePath) appendFileSync(filePath, `${lines}\n`, "utf8");
 }
 
-export function parseCliArgs(argv) {
+export function parseCliArgs(argv, env = process.env) {
   const parsed = {
     command: null,
     rootDir: DEFAULT_ROOT,
-    repo: process.env.GITHUB_REPOSITORY ?? null,
-    org: null,
-    commitSha: process.env.GITHUB_SHA ?? null,
+    repo: env.GITHUB_REPOSITORY ?? null,
+    commitSha: env.GITHUB_SHA ?? null,
+    runId: env.GITHUB_RUN_ID ?? null,
     version: null,
     tag: null,
     mode: null,
     candidateDir: null,
     names: null,
-    githubOutput: process.env.GITHUB_OUTPUT ?? null,
+    githubOutput: env.GITHUB_OUTPUT ?? null,
     help: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (arg === "configure" || arg === "publish" || arg === "check-scope") {
+    if (arg === "configure" || arg === "prepare" || arg === "publish" || arg === "check-scope") {
       parsed.command = arg;
     } else if (arg === "-h" || arg === "--help") {
       parsed.help = true;
@@ -729,11 +1000,11 @@ export function parseCliArgs(argv) {
     } else if (arg === "--repo") {
       parsed.repo = requireOptionValue(argv, index, arg);
       index += 1;
-    } else if (arg === "--org") {
-      parsed.org = requireOptionValue(argv, index, arg);
-      index += 1;
     } else if (arg === "--commit-sha") {
       parsed.commitSha = requireOptionValue(argv, index, arg);
+      index += 1;
+    } else if (arg === "--run-id") {
+      parsed.runId = requireOptionValue(argv, index, arg);
       index += 1;
     } else if (arg === "--version") {
       parsed.version = requireOptionValue(argv, index, arg);
@@ -765,6 +1036,7 @@ export function parseCliArgs(argv) {
 
 const USAGE = `Usage:
   node packaging/macos/production-publication.mjs configure --root <repo> [--commit-sha <sha>]
+  node packaging/macos/production-publication.mjs prepare --version <X.Y.Z> [--commit-sha <sha>] [--run-id <id>]
   node packaging/macos/production-publication.mjs publish --version <X.Y.Z> [--candidate-dir <dir>] [--commit-sha <sha>]
   node packaging/macos/production-publication.mjs check-scope --names <name1,name2>`;
 
@@ -774,6 +1046,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     if (args.help || !args.command) {
       console.log(USAGE);
       if (!args.help) process.exitCode = 1;
+    } else if (args.command === "check-scope") {
+      if (!args.names || args.names.length === 0) throw new Error("--names is required.");
+      const result = assertEnvironmentScopedValues({ env: process.env, forbiddenNames: args.names });
+      console.log(`Environment scope check passed (${result.ok ? args.names.join(", ") : ""}).`);
     } else if (!args.repo) {
       throw new Error("GITHUB_REPOSITORY or --repo is required.");
     } else {
@@ -782,9 +1058,31 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         if (!args.commitSha) throw new Error("--commit-sha or GITHUB_SHA is required.");
         const result = await configureProductionRelease({
           repo: args.repo,
-          org: args.org ?? args.repo.split("/")[0],
           commitSha: args.commitSha,
           rootDir: args.rootDir,
+          client,
+          env: process.env,
+        });
+        writeGithubOutputs(args.githubOutput, {
+          run: result.run ? "true" : "false",
+          version: result.version,
+          tag: result.tag,
+          commit_sha: result.commit_sha,
+          reason: result.reason ?? "",
+        });
+        console.log(
+          `Production release configuration: ${result.run ? "run" : "skip"} for ${result.tag} @ ${result.commit_sha}${result.reason ? ` (${result.reason})` : ""}`,
+        );
+      } else if (args.command === "prepare") {
+        if (!args.version) throw new Error("--version is required.");
+        if (!args.commitSha) throw new Error("--commit-sha or GITHUB_SHA is required.");
+        const result = await prepareProductionRelease({
+          repo: args.repo,
+          version: args.version,
+          tag: args.tag ?? `v${args.version}`,
+          commitSha: args.commitSha,
+          rootDir: args.rootDir,
+          runId: args.runId,
           client,
         });
         writeGithubOutputs(args.githubOutput, {
@@ -794,18 +1092,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
           commit_sha: result.commit_sha,
           reason: result.reason,
         });
-        console.log(
-          `Production release plan: ${result.plan} (${result.reason}) for ${result.tag} @ ${result.commit_sha}`,
-        );
-      } else if (args.command === "check-scope") {
-        if (!args.names || args.names.length === 0) throw new Error("--names is required.");
-        const result = await assertEnvironmentScopedConfig({
-          repo: args.repo,
-          org: args.org ?? args.repo.split("/")[0],
-          client,
-          forbiddenNames: args.names,
-        });
-        console.log(`Environment scope check passed (${result.checked.join(", ")}).`);
+        console.log(`Production release plan: ${result.plan} (${result.reason}) for ${result.tag}.`);
       } else if (args.command === "publish") {
         if (!args.version) throw new Error("--version is required.");
         const result = await publishImmutableRelease({

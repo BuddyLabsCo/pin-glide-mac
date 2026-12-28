@@ -2,27 +2,38 @@ name: Development Packaging
 
 on:
   workflow_dispatch:
-    inputs:
-      service_url:
-        description: Optional HTTPS PINGLIDE_SERVICE_URL origin (defaults to the development Environment variable)
-        required: false
-        type: string
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: development-packaging-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  scope_check:
+    name: Reject repo/org-scoped PINGLIDE_SERVICE_URL
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+
+      - name: Reject repo/org-scoped PINGLIDE_SERVICE_URL
+        env:
+          PINGLIDE_UNSCOPED_VAR_PINGLIDE_SERVICE_URL: ${{ vars.PINGLIDE_SERVICE_URL != '' }}
+          PINGLIDE_UNSCOPED_SECRET_PINGLIDE_SERVICE_URL: ${{ secrets.PINGLIDE_SERVICE_URL != '' }}
+        run: node packaging/macos/production-publication.mjs check-scope --names PINGLIDE_SERVICE_URL
+
   package:
     name: Build unsigned development DMG
+    needs: [scope_check]
     runs-on: macos-26
     environment: development
     env:
-      PINGLIDE_SERVICE_URL: ${{ inputs.service_url || vars.PINGLIDE_SERVICE_URL || secrets.PINGLIDE_SERVICE_URL }}
+      PINGLIDE_SERVICE_URL: ${{ vars.PINGLIDE_SERVICE_URL }}
     steps:
       - uses: actions/checkout@v5
 
@@ -35,12 +46,6 @@ jobs:
 
       - name: Install pinned quality tools
         run: node scripts/quality/install-tools.mjs
-
-      - name: Reject repo/org-scoped PINGLIDE_SERVICE_URL
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node packaging/macos/production-publication.mjs check-scope --names PINGLIDE_SERVICE_URL
 
       - name: Validate HTTPS-only PINGLIDE_SERVICE_URL
         run: node packaging/macos/build.mjs --validate-service-url

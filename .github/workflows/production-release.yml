@@ -4,91 +4,82 @@ on:
   push:
     branches: [main]
 
-permissions:
-  contents: write
-  pull-requests: read
-  actions: read
-  attestations: read
+permissions: {contents: read}
 
 jobs:
   configuration:
     name: Verify release proposal and environment scope
     runs-on: ubuntu-24.04
+    permissions: {contents: read, pull-requests: read}
     outputs:
-      plan: ${{ steps.configure.outputs.plan }}
+      run: ${{ steps.configure.outputs.run }}
       version: ${{ steps.configure.outputs.version }}
       tag: ${{ steps.configure.outputs.tag }}
       commit_sha: ${{ steps.configure.outputs.commit_sha }}
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ github.sha }}
+        with: {ref: "${{ github.sha }}"}
 
       - uses: actions/setup-node@v6
-        with:
-          node-version: "24.18.0"
+        with: {node-version: "24.18.0"}
 
-      - name: Plan production release
+      - name: Configure production release
         id: configure
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_SHA: ${{ github.sha }}
+        env: {GH_TOKEN: "${{ github.token }}", GITHUB_REPOSITORY: "${{ github.repository }}", GITHUB_SHA: "${{ github.sha }}", PINGLIDE_UNSCOPED_VAR_PINGLIDE_SERVICE_URL: "${{ vars.PINGLIDE_SERVICE_URL != '' }}", PINGLIDE_UNSCOPED_SECRET_PINGLIDE_SERVICE_URL: "${{ secrets.PINGLIDE_SERVICE_URL != '' }}", PINGLIDE_UNSCOPED_VAR_APPLE_DEVELOPER_ID_CERT_P12_BASE64: "${{ vars.APPLE_DEVELOPER_ID_CERT_P12_BASE64 != '' }}", PINGLIDE_UNSCOPED_SECRET_APPLE_DEVELOPER_ID_CERT_P12_BASE64: "${{ secrets.APPLE_DEVELOPER_ID_CERT_P12_BASE64 != '' }}", PINGLIDE_UNSCOPED_VAR_APPLE_DEVELOPER_ID_CERT_PASSWORD: "${{ vars.APPLE_DEVELOPER_ID_CERT_PASSWORD != '' }}", PINGLIDE_UNSCOPED_SECRET_APPLE_DEVELOPER_ID_CERT_PASSWORD: "${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD != '' }}", PINGLIDE_UNSCOPED_VAR_APPLE_NOTARY_KEY_P8_BASE64: "${{ vars.APPLE_NOTARY_KEY_P8_BASE64 != '' }}", PINGLIDE_UNSCOPED_SECRET_APPLE_NOTARY_KEY_P8_BASE64: "${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 != '' }}", PINGLIDE_UNSCOPED_VAR_APPLE_NOTARY_KEY_ID: "${{ vars.APPLE_NOTARY_KEY_ID != '' }}", PINGLIDE_UNSCOPED_SECRET_APPLE_NOTARY_KEY_ID: "${{ secrets.APPLE_NOTARY_KEY_ID != '' }}", PINGLIDE_UNSCOPED_VAR_APPLE_NOTARY_ISSUER_ID: "${{ vars.APPLE_NOTARY_ISSUER_ID != '' }}", PINGLIDE_UNSCOPED_SECRET_APPLE_NOTARY_ISSUER_ID: "${{ secrets.APPLE_NOTARY_ISSUER_ID != '' }}"}
         run: node packaging/macos/production-publication.mjs configure --root . --github-output "$GITHUB_OUTPUT"
 
   package:
     name: Package and publish immutable release
     needs: [configuration]
-    if: needs.configuration.outputs.plan != 'skip'
+    if: needs.configuration.outputs.run == 'true'
     runs-on: macos-26
     environment: production
-    concurrency:
-      group: production-release
-      cancel-in-progress: false
-      queue: max
-    env:
-      PINGLIDE_SERVICE_URL: ${{ vars.PINGLIDE_SERVICE_URL }}
-      APPLE_DEVELOPER_ID_CERT_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12_BASE64 }}
-      APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
-      APPLE_NOTARY_KEY_P8_BASE64: ${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}
-      APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-      APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+    permissions: {contents: write, actions: read, attestations: read}
+    concurrency: {group: production-release, cancel-in-progress: false, queue: max}
+    env: {PINGLIDE_SERVICE_URL: "${{ vars.PINGLIDE_SERVICE_URL }}", APPLE_DEVELOPER_ID_CERT_P12_BASE64: "${{ secrets.APPLE_DEVELOPER_ID_CERT_P12_BASE64 }}", APPLE_DEVELOPER_ID_CERT_PASSWORD: "${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}", APPLE_NOTARY_KEY_P8_BASE64: "${{ secrets.APPLE_NOTARY_KEY_P8_BASE64 }}", APPLE_NOTARY_KEY_ID: "${{ secrets.APPLE_NOTARY_KEY_ID }}", APPLE_NOTARY_ISSUER_ID: "${{ secrets.APPLE_NOTARY_ISSUER_ID }}"}
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.configuration.outputs.commit_sha }}
-          fetch-depth: 0
+        with: {ref: "${{ needs.configuration.outputs.commit_sha }}", fetch-depth: 0}
 
       - uses: actions/setup-node@v6
-        with:
-          node-version: "24.18.0"
+        with: {node-version: "24.18.0"}
+
+      - name: Prepare production release plan
+        id: prepare
+        env: {GH_TOKEN: "${{ github.token }}", GITHUB_REPOSITORY: "${{ github.repository }}", GITHUB_RUN_ID: "${{ github.run_id }}"}
+        run: |
+          node packaging/macos/production-publication.mjs prepare \
+            --root . \
+            --version "${{ needs.configuration.outputs.version }}" \
+            --tag "${{ needs.configuration.outputs.tag }}" \
+            --commit-sha "${{ needs.configuration.outputs.commit_sha }}" \
+            --run-id "${{ github.run_id }}" \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: Select Xcode 26.x
-        if: needs.configuration.outputs.plan == 'build'
+        if: steps.prepare.outputs.plan == 'build'
         run: node scripts/quality/select-xcode.mjs --strict
 
       - name: Install pinned quality tools
-        if: needs.configuration.outputs.plan == 'build'
+        if: steps.prepare.outputs.plan == 'build'
         run: node scripts/quality/install-tools.mjs
 
       - name: Hydrate Receiver Core with verified attestations
-        if: needs.configuration.outputs.plan == 'build'
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: steps.prepare.outputs.plan == 'build'
+        env: {GH_TOKEN: "${{ github.token }}"}
         run: node scripts/core/sync.mjs --verify-attestation --no-cache
 
       - name: Build production release candidate
-        if: needs.configuration.outputs.plan == 'build'
-        env:
-          GH_TOKEN: ${{ github.token }}
+        if: steps.prepare.outputs.plan == 'build'
+        env: {GH_TOKEN: "${{ github.token }}"}
         run: node packaging/macos/build.mjs --candidate --commit-sha "${{ needs.configuration.outputs.commit_sha }}" --output-dir target/production-release-candidate
 
       - name: Verify production release candidate
-        if: needs.configuration.outputs.plan == 'build'
-        run: node packaging/macos/verify-package.mjs --dmg "target/production-release-candidate/$(node -e 'const fs=require("fs");const c=JSON.parse(fs.readFileSync("target/production-release-candidate/release-candidate.json","utf8"));process.stdout.write(c.dmg_filename)')" --root .
+        if: steps.prepare.outputs.plan == 'build'
+        run: node packaging/macos/verify-package.mjs --candidate-dir target/production-release-candidate --root .
 
       - name: Upload production release candidate artifact
-        if: needs.configuration.outputs.plan == 'build'
+        if: steps.prepare.outputs.plan == 'build'
         uses: actions/upload-artifact@v4
         with:
           name: production-release-candidate
@@ -100,18 +91,19 @@ jobs:
           retention-days: 30
 
       - name: Recover verified release candidate artifact
-        if: needs.configuration.outputs.plan == 'recover'
-        id: recover
+        if: steps.prepare.outputs.plan == 'recover'
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: production-release-candidate
           path: target/production-release-candidate
+          run-id: ${{ github.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
 
       - name: Publish draft-first immutable GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
+        if: steps.prepare.outputs.plan != 'skip'
+        env: {GH_TOKEN: "${{ github.token }}", GITHUB_REPOSITORY: "${{ github.repository }}"}
         run: |
           ARGS=(--root . --version "${{ needs.configuration.outputs.version }}" --tag "${{ needs.configuration.outputs.tag }}" --commit-sha "${{ needs.configuration.outputs.commit_sha }}")
           if [ -f target/production-release-candidate/release-candidate.json ]; then

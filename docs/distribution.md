@@ -3,7 +3,7 @@
 Pin Glide for macOS ships as a GitHub Immutable Release with two assets:
 
 - `Pin-Glide-arm64.dmg` — Developer ID signed, notarized, and stapled (`signed`).
-- `Pin-Glide-arm64-unsigned.dmg` — ad-hoc signed (`Signature=adhoc`), not notarized (`unsigned`).
+- `Pin-Glide-arm64-unsigned.dmg` — ad-hoc signed (`Signature=adhoc`), notarized only when explicitly signed (`unsigned`).
 - `SHA256SUMS.txt` — two-space `<sha256>  <dmg-filename>` line verifiable with `shasum -a 256 -c SHA256SUMS.txt` or `sha256sum -c SHA256SUMS.txt`.
 
 Only one DMG is attached to a release. See [packaging/macos/README.md](../packaging/macos/README.md) for the builder, verifier, secret policy, and release automation.
@@ -31,21 +31,29 @@ Unsigned builds are ad-hoc signed only, so Gatekeeper blocks the first launch on
 
 If macOS does not show the **Open Anyway** button, launch the app once from `/Applications` to trigger the warning, then return to **System Settings › Privacy & Security**.
 
+As an alternative on already-installed unsigned builds, remove the quarantine attribute in Terminal:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Pin Glide.app"
+```
+
+Development packages built by `development-packaging.yml` are unsigned. Install them only in a separate user account or disposable VM when testing alongside a production install, because unsigned and Developer ID builds share the same bundle identifier and Keychain service name.
+
 ## Keychain and Login Item behavior across upgrades
 
-- **Developer ID (`signed`)**: The app has a stable code-signing identity and designated requirement. Upgrading by replacing `Pin Glide.app` in `/Applications` keeps access to the Login Keychain KEK (`com.buddylabs.pinglide.kek`) and the saved `SMAppService` Login Item without new Keychain prompts.
-- **Ad-hoc (`unsigned`)**: macOS identifies an ad-hoc binary by its build hash, which changes on every release. After replacing `Pin Glide.app` with a new unsigned build, the first launch usually prompts for Login Keychain access to `com.buddylabs.pinglide.kek`; click **Always Allow** (entering the login password) so pairings and persisted settings continue to work. If the old entry is stale, remove it with `security delete-generic-password -s com.buddylabs.pinglide.kek`, then pair again because the existing KEK-encrypted secrets cannot be recovered without the old Keychain grant.
+- **Developer ID (`signed`)**: The app has a stable code-signing identity and designated requirement. Upgrading in place by replacing `Pin Glide.app` in `/Applications` keeps access to the Login Keychain KEK (`com.buddylabs.pinglide.kek`) and the saved `SMAppService` Login Item with zero new Keychain prompts; Delivery reconnects automatically after relaunch.
+- **Ad-hoc (`unsigned`)**: macOS identifies an ad-hoc binary by its build hash, which changes on every release. After replacing `Pin Glide.app` with a new unsigned build, the first launch asks once for Login Keychain access to `com.buddylabs.pinglide.kek`; click **Always Allow** (entering the login password) so pairings and persisted settings continue to work. If the old entry is stale, remove it with `security delete-generic-password -s com.buddylabs.pinglide.kek`, then pair again because the existing KEK-encrypted secrets cannot be recovered without the old Keychain grant.
 - The macOS Login Item may also need to be re-enabled after an unsigned upgrade under **System Settings › General › Login Items & Extensions** if `SMAppService` reports approval required.
 
 ## Five-item interactive acceptance checklist
 
 Run these checks on the exact DMG artifact before treating a release as acceptable:
 
-1. **Install and launch**: Drag **Pin Glide.app** to **Applications**; on a signed build it launches without prompts, and on an unsigned build **System Settings › Privacy & Security › Open Anyway** launches it on macOS 15 and macOS 26. The app starts in the Menu Bar with no Dock icon.
-2. **Pair and receive**: Complete pairing with a Sender and receive an SMS **Original**; a floating popup appears at the top-right without stealing focus, and **Copy code** copies the OTP and dismisses the popup.
-3. **OTP and AI Extraction**: Configure AI Extraction (or use the built-in path) and verify the OTP capsule expands in place without moving the card; verify the global **Copy code** shortcut copies the latest OTP after granting no Accessibility or Input Monitoring permissions.
-4. **Persistence across relaunch**: Open Main and Settings (`⌘,`), change the language and popup duration, quit and relaunch, and confirm the settings and existing Pairing survive; confirm `Launch at login` matches **System Settings › General › Login Items & Extensions**.
-5. **Clean quit and reset**: Quit from the Menu Bar (`⌘Q`) and confirm the process exits without touching the OS clipboard; then perform the reset below and confirm the next launch returns to the first-run Welcome screen.
+1. **Gatekeeper and installation**: Drag **Pin Glide.app** to **Applications**. A signed build launches without prompts; on an unsigned build, **System Settings › Privacy & Security › Open Anyway** launches it on macOS 15 and macOS 26. After the first interactive install, Main opens in `.regular` mode; a silent Login Item launch stays in the Menu Bar as an `.accessory` app with no Dock icon.
+2. **Login item, silent restart, and single-instance activation**: Toggle `Launch at login` in Settings and confirm **System Settings › General › Login Items & Extensions** matches `SMAppService.mainApp.status`. Log out and back in (or restart) and confirm Pin Glide starts silently in the Menu Bar and resumes Delivery. Relaunch the app while it is already running and confirm the existing process opens Main instead of starting a second instance.
+3. **In-place upgrade and Keychain continuity**: Install a newer build over `/Applications/Pin Glide.app` and launch it. A Developer ID build shows zero Keychain prompts; an ad-hoc build shows one Keychain prompt at startup (**Always Allow**). Confirm existing Pairings load and Delivery reconnects automatically.
+4. **System-integration smoke**: With multiple displays, open the Settings Display picker and confirm overlays appear on each active display and reflow to Display 1 when a selected display disconnects; lock and unlock the screen and confirm at most one Unlock Candidate popup is shown; record the permission-free global shortcut and verify copying writes `NSPasteboard` with both `org.nspasteboard.TransientType` and `org.nspasteboard.ConcealedType`; confirm `⌘W` hides the Main window while Delivery continues and `⌘Q` quits and clears in-memory SMS/OTP state.
+5. **Clean uninstall reset**: Quit Pin Glide, drag **Pin Glide.app** to the Trash, run the reset commands below, and confirm the OS clipboard is untouched and Android Sender associations remain listed/paired on the Sender side. The next launch returns to the first-run Welcome screen.
 
 ## Full local reset
 
@@ -64,4 +72,4 @@ security delete-generic-password -s "com.buddylabs.pinglide.kek" >/dev/null 2>&1
 security delete-generic-password -s "com.buddylabs.pinglide.dev.kek" >/dev/null 2>&1 || true
 ```
 
-If **Pin Glide** still appears under **System Settings › General › Login Items & Extensions**, remove it there as well. This removes local state, cached Keychain KEKs, and preferences; it does not delete any GitHub Release.
+If **Pin Glide** still appears under **System Settings › General › Login Items & Extensions**, remove it there as well. This removes local state, cached Keychain KEKs, and preferences; it does not delete any GitHub Release and does not mutate the clipboard.

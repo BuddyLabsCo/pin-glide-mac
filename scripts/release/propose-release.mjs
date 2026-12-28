@@ -41,14 +41,10 @@ export function parseVersionXcconfig(text) {
   return version;
 }
 
-export function resolveCurrentProjectVersion(text, marketingVersion = null) {
+export function parseCurrentProjectVersion(text) {
   const match = /^\s*CURRENT_PROJECT_VERSION\s*=\s*(.+?)\s*$/m.exec(text ?? "");
   if (!match) throw new Error("Config/Version.xcconfig is missing CURRENT_PROJECT_VERSION.");
-  const raw = match[1].trim();
-  if (raw === "$(MARKETING_VERSION)") {
-    return marketingVersion ?? parseVersionXcconfig(text);
-  }
-  return raw;
+  return match[1].trim();
 }
 
 export function updateVersionXcconfig(text, version) {
@@ -57,11 +53,10 @@ export function updateVersionXcconfig(text, version) {
     throw new Error("Config/Version.xcconfig is missing MARKETING_VERSION.");
   }
   let updated = text.replace(/^(\s*MARKETING_VERSION\s*=\s*).*$/m, `$1${version}`);
-  const current = /^\s*CURRENT_PROJECT_VERSION\s*=\s*(.+?)\s*$/m.exec(updated);
-  if (current && current[1].trim() !== "$(MARKETING_VERSION)") {
+  if (/^\s*CURRENT_PROJECT_VERSION\s*=/m.test(updated)) {
     updated = updated.replace(
       /^(\s*CURRENT_PROJECT_VERSION\s*=\s*).*$/m,
-      `$1${version}`,
+      "$1$(MARKETING_VERSION)",
     );
   }
   return updated;
@@ -84,10 +79,15 @@ export function computeTargetVersion({
   } else {
     target = INITIAL_VERSION;
   }
-  if (remoteProposalVersion && SEMVER_RE.test(remoteProposalVersion)) {
-    if (compareSemver(remoteProposalVersion, target) > 0) {
-      target = remoteProposalVersion;
-    }
+  while (released.has(target)) target = bumpPatch(target);
+  if (
+    remoteProposalVersion &&
+    SEMVER_RE.test(remoteProposalVersion) &&
+    !released.has(remoteProposalVersion) &&
+    compareSemver(remoteProposalVersion, target) > 0
+  ) {
+    target = remoteProposalVersion;
+    while (released.has(target)) target = bumpPatch(target);
   }
   return target;
 }
@@ -100,37 +100,30 @@ export function updateChangelog(text, version, date) {
   }
   const unreleasedHeading = "## [Unreleased]";
   const headingIndex = normalized.indexOf(unreleasedHeading);
-  if (headingIndex !== -1) {
-    const afterHeading = headingIndex + unreleasedHeading.length;
-    const nextSection = normalized.indexOf("\n## [", afterHeading);
-    const unreleasedBody = (
-      nextSection === -1 ? normalized.slice(afterHeading) : normalized.slice(afterHeading, nextSection)
-    ).trim();
-    const body = unreleasedBody || `### Changed\n\n- Release v${version}.`;
-    const prefix = normalized.slice(0, headingIndex);
-    const suffix = nextSection === -1 ? "" : normalized.slice(nextSection);
-    return `${prefix}${unreleasedHeading}\n\n## [${version}] - ${date}\n\n${body}\n${suffix}`;
-  }
-  const section = `## [${version}] - ${date}\n\n### Changed\n\n- Release v${version}.\n`;
-  return `${normalized.trimEnd()}\n\n${section}`;
+  if (headingIndex === -1) return normalized;
+  const afterHeading = headingIndex + unreleasedHeading.length;
+  const nextSection = normalized.indexOf("\n## [", afterHeading);
+  const unreleasedBody = (
+    nextSection === -1 ? normalized.slice(afterHeading) : normalized.slice(afterHeading, nextSection)
+  ).trim();
+  if (!unreleasedBody) return normalized;
+  const prefix = normalized.slice(0, headingIndex);
+  const suffix = nextSection === -1 ? "" : normalized.slice(nextSection);
+  return `${prefix}${unreleasedHeading}\n\n## [${version}] - ${date}\n\n${unreleasedBody}\n${suffix}`;
 }
 
-export function checkVersionConsistency({ versionFile, changelog, expectedVersion = null }) {
+export function checkVersionConsistency({ versionFile, expectedVersion = null }) {
   const version = parseVersionXcconfig(versionFile);
-  const resolved = resolveCurrentProjectVersion(versionFile, version);
-  if (resolved !== version) {
+  const currentProjectVersion = parseCurrentProjectVersion(versionFile);
+  if (currentProjectVersion !== "$(MARKETING_VERSION)") {
     throw new Error(
-      `CURRENT_PROJECT_VERSION (${resolved}) must match MARKETING_VERSION (${version}).`,
+      `CURRENT_PROJECT_VERSION must be $(MARKETING_VERSION) (found ${currentProjectVersion}).`,
     );
   }
   if (expectedVersion && version !== expectedVersion) {
     throw new Error(`MARKETING_VERSION ${version} does not match expected ${expectedVersion}.`);
   }
-  const heading = new RegExp(`^## \\[v?${version.replace(/\./g, "\\.")}\\](?:\\s|$)`, "m");
-  if (!heading.test(String(changelog ?? ""))) {
-    throw new Error(`CHANGELOG.md has no section for version ${version}.`);
-  }
-  return { version, resolved };
+  return { version, currentProjectVersion };
 }
 
 export function parseReleasedVersions(lsRemoteOutput) {
@@ -213,7 +206,7 @@ export function readRemoteProposalState({ rootDir, run = defaultRun, remote = "o
     { cwd: rootDir, capture: true },
   );
   const sha = parseRemoteBranchSha(branchList);
-  if (!sha) return { sha: "", version: null };
+  if (!sha) return { sha: "", version: null, changelog: null };
   run("git", ["fetch", "--no-tags", remote, AUTO_RELEASE_BRANCH], {
     cwd: rootDir,
     capture: true,
@@ -222,7 +215,11 @@ export function readRemoteProposalState({ rootDir, run = defaultRun, remote = "o
     cwd: rootDir,
     capture: true,
   });
-  return { sha, version: parseVersionXcconfig(versionFile) };
+  const changelog = run("git", ["show", `FETCH_HEAD:${CHANGELOG_FILE}`], {
+    cwd: rootDir,
+    capture: true,
+  });
+  return { sha, version: parseVersionXcconfig(versionFile), changelog };
 }
 
 export function listReleasedVersions({ rootDir, run = defaultRun, remote = "origin" }) {
@@ -248,11 +245,12 @@ export function listOpenAutoReleasePullRequests({ rootDir, repo, run = defaultRu
       "--state",
       "open",
       "--json",
-      "number,title,body,url",
+      "number,title,body,url,isCrossRepository",
     ],
     { cwd: rootDir, capture: true },
   );
-  return JSON.parse(output || "[]");
+  const parsed = JSON.parse(output || "[]");
+  return parsed.filter((pullRequest) => pullRequest.isCrossRepository !== true);
 }
 
 export function maintainReleaseProposal({
@@ -279,19 +277,30 @@ export function maintainReleaseProposal({
     `Preparing Release Proposal v${targetVersion} from main ${currentVersion} (remote auto-release ${remoteState.version ?? "<none>"}).`,
   );
 
+  const useRemoteChangelog =
+    remoteState.changelog !== null &&
+    remoteState.version === targetVersion &&
+    !releasedVersions.includes(targetVersion);
+  const baseChangelog = useRemoteChangelog ? remoteState.changelog : mainChangelog;
+  const nextVersionFile = updateVersionXcconfig(mainVersionText, targetVersion);
+  const nextChangelog = updateChangelog(baseChangelog, targetVersion, date);
+  checkVersionConsistency({ versionFile: nextVersionFile, expectedVersion: targetVersion });
+  if (nextChangelog === mainChangelog) {
+    log(`No changelog or version changes to propose for v${targetVersion}; leaving main unchanged.`);
+    return {
+      status: "noop",
+      version: currentVersion,
+      tag: `v${currentVersion}`,
+      title: null,
+      commitSha: null,
+      pullRequest: "unchanged",
+      pullRequestNumber: null,
+    };
+  }
+
   run("git", ["checkout", "-B", AUTO_RELEASE_BRANCH], { cwd: rootDir, capture: true });
-  writeFileSync(
-    join(rootDir, VERSION_FILE),
-    updateVersionXcconfig(mainVersionText, targetVersion),
-    "utf8",
-  );
-  const nextChangelog = updateChangelog(mainChangelog, targetVersion, date);
+  writeFileSync(join(rootDir, VERSION_FILE), nextVersionFile, "utf8");
   writeFileSync(join(rootDir, CHANGELOG_FILE), nextChangelog, "utf8");
-  checkVersionConsistency({
-    versionFile: updateVersionXcconfig(mainVersionText, targetVersion),
-    changelog: nextChangelog,
-    expectedVersion: targetVersion,
-  });
 
   run("git", ["add", "--", VERSION_FILE, CHANGELOG_FILE], { cwd: rootDir, capture: true });
   const staged = run("git", ["diff", "--cached", "--name-only"], { cwd: rootDir, capture: true })
@@ -426,10 +435,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     } else if (args.checkVersion) {
       const result = checkVersionConsistency({
         versionFile: readFileSync(join(args.rootDir, VERSION_FILE), "utf8"),
-        changelog: readFileSync(join(args.rootDir, CHANGELOG_FILE), "utf8"),
         expectedVersion: args.expectedVersion,
       });
-      console.log(`Version ${result.version} is consistent with Config/Version.xcconfig and CHANGELOG.md.`);
+      console.log(`Version ${result.version} is consistent with Config/Version.xcconfig.`);
     } else {
       const result = maintainReleaseProposal({
         rootDir: args.rootDir,

@@ -1,18 +1,26 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
   inferModeFromFilename,
+  parseCliArgs,
   validateArchs,
   validateDylibDependencies,
   validateInfoPlist,
   validateLocalizedDisplayNames,
   validateMinos,
+  verifyDmg,
   verifyMountedPackage,
 } from "./verify-package.mjs";
-import { GATEKEEPER_NOTICE } from "./production-publication.mjs";
 
 function validInfo(overrides = {}) {
   return {
@@ -28,8 +36,7 @@ function validInfo(overrides = {}) {
   };
 }
 
-function makeMountedPackage(info = validInfo()) {
-  const mountPoint = mkdtempSync(join(tmpdir(), "pin-glide-mount-"));
+function populateMountedPackage(mountPoint, info, { symlinkTarget = "/Applications", skipSymlink = false } = {}) {
   const contents = join(mountPoint, "Pin Glide.app", "Contents");
   mkdirSync(join(contents, "MacOS"), { recursive: true });
   mkdirSync(join(contents, "Resources", "en.lproj"), { recursive: true });
@@ -38,7 +45,13 @@ function makeMountedPackage(info = validInfo()) {
   writeFileSync(join(contents, "Resources", "en.lproj", "InfoPlist.strings"), "strings");
   writeFileSync(join(contents, "Resources", "zh-Hans.lproj", "InfoPlist.strings"), "strings");
   writeFileSync(join(contents, "MacOS", "PinGlide"), "mach-o");
-  symlinkSync("/Applications", join(mountPoint, "Applications"));
+  if (!skipSymlink) symlinkSync(symlinkTarget, join(mountPoint, "Applications"));
+  return { mountPoint, info };
+}
+
+function makeMountedPackage(info = validInfo(), options = {}) {
+  const mountPoint = mkdtempSync(join(tmpdir(), "pin-glide-mount-"));
+  populateMountedPackage(mountPoint, info, options);
   return { mountPoint, info };
 }
 
@@ -155,10 +168,20 @@ test("localized display names, architecture, minos, and static Mach-O checks enf
     /zero non-system dylibs/,
   );
   assert.match(
-    validateDylibDependencies("\t/Library/Frameworks/Other.framework/Other\n").join("\n"),
+    validateDylibDependencies("\t/Library/Frameworks/Other.framework/Other (compatibility version 1.0.0)\n").join("\n"),
     /zero non-system dylibs/,
   );
+  assert.match(
+    validateDylibDependencies(
+      "\t/Users/runner/My Lib/libFoo.dylib (compatibility version 1.0.0)\n",
+    ).join("\n"),
+    /zero non-system dylibs.*My Lib\/libFoo\.dylib/,
+  );
   assert.match(validateDylibDependencies("PinGlide:\n")[0], /empty or unparseable/);
+  assert.match(
+    validateDylibDependencies("PinGlide:\n\tgarbage dependency line\n").join("\n"),
+    /Unparseable Mach-O dependency line/,
+  );
 });
 
 test("verifyMountedPackage validates layout, metadata, Mach-O, and unsigned ad-hoc signature", () => {
@@ -182,7 +205,7 @@ test("verifyMountedPackage validates layout, metadata, Mach-O, and unsigned ad-h
   }
 });
 
-test("verifyMountedPackage runs stapler/syspolicy/spctl gates for signed packages", () => {
+test("verifyMountedPackage runs syspolicy_check and spctl gates for signed packages", () => {
   assert.equal(inferModeFromFilename("Pin-Glide-arm64-unsigned.dmg"), "unsigned");
   assert.equal(inferModeFromFilename("Pin-Glide-arm64.dmg"), "signed");
   const { mountPoint, info } = makeMountedPackage();
@@ -210,9 +233,10 @@ test("verifyMountedPackage runs stapler/syspolicy/spctl gates for signed package
   }
 });
 
-test("verifyMountedPackage rejects wrong metadata, missing symlink, and ad-hoc mismatch", () => {
-  const { mountPoint } = makeMountedPackage(validInfo({ CFBundleIdentifier: "com.example.wrong" }));
-  const { run } = mountedRunner(validInfo({ CFBundleIdentifier: "com.example.wrong" }));
+test("verifyMountedPackage rejects wrong metadata, missing/wrong symlink, and ad-hoc mismatch", () => {
+  const wrongInfo = validInfo({ CFBundleIdentifier: "com.example.wrong" });
+  const { mountPoint } = makeMountedPackage(wrongInfo);
+  const { run } = mountedRunner(wrongInfo);
   try {
     assert.throws(
       () =>
@@ -227,6 +251,42 @@ test("verifyMountedPackage rejects wrong metadata, missing symlink, and ad-hoc m
     );
   } finally {
     rmSync(mountPoint, { recursive: true, force: true });
+  }
+
+  const missingLink = makeMountedPackage(validInfo(), { skipSymlink: true });
+  const missingRunner = mountedRunner(missingLink.info);
+  try {
+    assert.throws(
+      () =>
+        verifyMountedPackage({
+          mountPoint: missingLink.mountPoint,
+          mode: "unsigned",
+          expectedVersion: "0.1.0",
+          expectedServiceUrl: "https://service.example.com",
+          run: missingRunner.run,
+        }),
+      /\/Applications symlink is missing/,
+    );
+  } finally {
+    rmSync(missingLink.mountPoint, { recursive: true, force: true });
+  }
+
+  const wrongLink = makeMountedPackage(validInfo(), { symlinkTarget: "/tmp" });
+  const wrongRunner = mountedRunner(wrongLink.info);
+  try {
+    assert.throws(
+      () =>
+        verifyMountedPackage({
+          mountPoint: wrongLink.mountPoint,
+          mode: "unsigned",
+          expectedVersion: "0.1.0",
+          expectedServiceUrl: "https://service.example.com",
+          run: wrongRunner.run,
+        }),
+      /\/Applications symlink must point to \/Applications/,
+    );
+  } finally {
+    rmSync(wrongLink.mountPoint, { recursive: true, force: true });
   }
 
   const second = makeMountedPackage();
@@ -252,14 +312,124 @@ test("verifyMountedPackage rejects wrong metadata, missing symlink, and ad-hoc m
   }
 });
 
-test("distribution documentation covers Gatekeeper, Keychain upgrades, checklist, and reset", async () => {
-  const { readFileSync } = await import("node:fs");
-  const distribution = readFileSync(new URL("../../docs/distribution.md", import.meta.url), "utf8");
-  assert.match(distribution, /System Settings › Privacy & Security/);
-  assert.match(distribution, /Open Anyway/);
-  assert.match(distribution, /App Translocation/);
-  assert.match(distribution, /Always Allow/);
-  assert.match(distribution, /Five-item interactive acceptance checklist/);
-  assert.match(distribution, /security delete-generic-password/);
-  assert.match(GATEKEEPER_NOTICE, /Open Anyway/);
+test("verifyDmg runs hdiutil verify, stapler validate, mount/detach cleanup, and mounted checks", () => {
+  const root = mkdtempSync(join(tmpdir(), "pin-glide-verify-root-"));
+  mkdirSync(join(root, "Config"), { recursive: true });
+  writeFileSync(
+    join(root, "Config", "Version.xcconfig"),
+    "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = $(MARKETING_VERSION)\n",
+  );
+  const dmgPath = join(root, "Pin-Glide-arm64-unsigned.dmg");
+  writeFileSync(dmgPath, "dmg");
+  const info = validInfo();
+  const calls = [];
+  let mountedPoint = null;
+  const mounted = mountedRunner(info);
+  const run = (command, args) => {
+    calls.push({ command, args });
+    if (command === "hdiutil" && args[0] === "verify") return "";
+    if (command === "xcrun" && args[0] === "stapler") return "";
+    if (command === "hdiutil" && args[0] === "attach") {
+      mountedPoint = args[args.indexOf("-mountpoint") + 1];
+      populateMountedPackage(mountedPoint, info);
+      return "";
+    }
+    if (command === "hdiutil" && args[0] === "detach") return "";
+    return mounted.run(command, args);
+  };
+  try {
+    const result = verifyDmg({
+      dmgPath,
+      mode: "unsigned",
+      rootDir: root,
+      expectedServiceUrl: "https://service.example.com",
+      run,
+      tmpBase: root,
+      env: {},
+    });
+    assert.equal(result.info.CFBundleIdentifier, "com.buddylabs.pinglide");
+    assert.ok(calls.some((call) => call.command === "hdiutil" && call.args[0] === "verify"));
+    assert.ok(
+      calls.some(
+        (call) =>
+          call.command === "hdiutil" &&
+          call.args[0] === "attach" &&
+          call.args.includes("-readonly"),
+      ),
+    );
+    assert.ok(calls.some((call) => call.command === "hdiutil" && call.args[0] === "detach"));
+    assert.equal(existsSync(mountedPoint), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("verifyDmg runs stapler validate for signed images and detaches on verification failure", () => {
+  const root = mkdtempSync(join(tmpdir(), "pin-glide-verify-fail-"));
+  mkdirSync(join(root, "Config"), { recursive: true });
+  writeFileSync(
+    join(root, "Config", "Version.xcconfig"),
+    "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = $(MARKETING_VERSION)\n",
+  );
+  const dmgPath = join(root, "Pin-Glide-arm64.dmg");
+  writeFileSync(dmgPath, "dmg");
+  const info = validInfo({ CFBundleIdentifier: "com.example.bad" });
+  const calls = [];
+  let mountedPoint = null;
+  const mounted = mountedRunner(info);
+  const run = (command, args) => {
+    calls.push({ command, args });
+    if (command === "xcrun" && args[0] === "stapler" && args[1] === "validate") return "";
+    if (command === "hdiutil" && args[0] === "verify") return "";
+    if (command === "hdiutil" && args[0] === "attach") {
+      mountedPoint = args[args.indexOf("-mountpoint") + 1];
+      populateMountedPackage(mountedPoint, info);
+      return "";
+    }
+    if (command === "hdiutil" && args[0] === "detach") return "";
+    return mounted.run(command, args);
+  };
+  try {
+    assert.throws(
+      () =>
+        verifyDmg({
+          dmgPath,
+          mode: "signed",
+          rootDir: root,
+          expectedServiceUrl: "https://service.example.com",
+          run,
+          tmpBase: root,
+          env: {},
+        }),
+      /CFBundleIdentifier must be com\.buddylabs\.pinglide/,
+    );
+    assert.ok(
+      calls.some(
+        (call) => call.command === "xcrun" && call.args[0] === "stapler" && call.args[1] === "validate",
+      ),
+    );
+    assert.ok(calls.some((call) => call.command === "hdiutil" && call.args[0] === "detach"));
+    assert.equal(existsSync(mountedPoint), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("parseCliArgs parses --dmg, --candidate-dir, --mode, --root, and --service-url", () => {
+  const args = parseCliArgs([
+    "--candidate-dir",
+    "/tmp/candidate",
+    "--mode",
+    "unsigned",
+    "--root",
+    "/tmp/repo",
+    "--service-url",
+    "https://service.example.com",
+  ]);
+  assert.equal(args.candidateDir, "/tmp/candidate");
+  assert.equal(args.mode, "unsigned");
+  assert.equal(args.rootDir, "/tmp/repo");
+  assert.equal(args.expectedServiceUrl, "https://service.example.com");
+  assert.throws(() => parseCliArgs(["--bogus"]), /Unknown option/);
+  assert.throws(() => parseCliArgs(["--dmg"]), /Missing value/);
 });

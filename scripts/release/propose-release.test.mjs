@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import {
   assertReleaseProposalRace,
@@ -10,7 +11,10 @@ import {
   checkVersionConsistency,
   compareSemver,
   computeTargetVersion,
+  listOpenAutoReleasePullRequests,
   maintainReleaseProposal,
+  parseCliArgs,
+  parseCurrentProjectVersion,
   parseReleasedVersions,
   parseRemoteBranchSha,
   proposalBody,
@@ -52,10 +56,25 @@ test("computeTargetVersion starts at 0.1.0, bumps patches after release, and pre
   assert.equal(
     computeTargetVersion({
       currentVersion: "0.1.0",
+      releasedVersions: ["0.1.0", "0.1.1"],
+    }),
+    "0.1.2",
+  );
+  assert.equal(
+    computeTargetVersion({
+      currentVersion: "0.1.0",
       releasedVersions: ["0.1.0"],
       remoteProposalVersion: "0.1.5",
     }),
     "0.1.5",
+  );
+  assert.equal(
+    computeTargetVersion({
+      currentVersion: "0.1.0",
+      releasedVersions: ["0.1.0", "0.1.1"],
+      remoteProposalVersion: "0.1.1",
+    }),
+    "0.1.2",
   );
   assert.equal(
     computeTargetVersion({
@@ -80,7 +99,7 @@ test("updateVersionXcconfig and updateChangelog bump only owned fields and are i
       "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = 0.1.0\n",
       "0.2.0",
     ),
-    "MARKETING_VERSION = 0.2.0\nCURRENT_PROJECT_VERSION = 0.2.0\n",
+    "MARKETING_VERSION = 0.2.0\nCURRENT_PROJECT_VERSION = $(MARKETING_VERSION)\n",
   );
 
   const bumped = updateChangelog(CHANGELOG_FILE, "0.1.0", "2026-12-28");
@@ -88,36 +107,34 @@ test("updateVersionXcconfig and updateChangelog bump only owned fields and are i
   assert.equal(updateChangelog(bumped, "0.1.0", "2026-12-29"), bumped);
 
   const emptyUnreleased = "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-12-28\n\n### Added\n\n- x\n";
-  const next = updateChangelog(emptyUnreleased, "0.1.1", "2026-12-29");
-  assert.match(next, /## \[0\.1\.1\] - 2026-12-29\n\n### Changed\n\n- Release v0\.1\.1\./);
+  assert.equal(updateChangelog(emptyUnreleased, "0.1.1", "2026-12-29"), emptyUnreleased);
 
   const noUnreleased = "# Changelog\n\n## [0.1.0] - 2026-12-28\n\n### Added\n\n- x\n";
-  assert.match(
-    updateChangelog(noUnreleased, "0.1.1", "2026-12-29"),
-    /## \[0\.1\.1\] - 2026-12-29\n\n### Changed/,
-  );
+  assert.equal(updateChangelog(noUnreleased, "0.1.1", "2026-12-29"), noUnreleased);
 });
 
-test("checkVersionConsistency requires matching MARKETING_VERSION, CURRENT_PROJECT_VERSION, and changelog section", () => {
-  const changelog = updateChangelog(CHANGELOG_FILE, "0.1.0", "2026-12-28");
+test("checkVersionConsistency requires stable MARKETING_VERSION and CURRENT_PROJECT_VERSION = $(MARKETING_VERSION)", () => {
   assert.deepEqual(
-    checkVersionConsistency({ versionFile: VERSION_FILE, changelog, expectedVersion: "0.1.0" }),
-    { version: "0.1.0", resolved: "0.1.0" },
+    checkVersionConsistency({ versionFile: VERSION_FILE, expectedVersion: "0.1.0" }),
+    { version: "0.1.0", currentProjectVersion: "$(MARKETING_VERSION)" },
+  );
+  assert.equal(parseCurrentProjectVersion(VERSION_FILE), "$(MARKETING_VERSION)");
+  assert.throws(
+    () =>
+      checkVersionConsistency({
+        versionFile: "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = 0.1.0\n",
+      }),
+    /CURRENT_PROJECT_VERSION must be \$\(MARKETING_VERSION\)/,
   );
   assert.throws(
     () =>
       checkVersionConsistency({
-        versionFile: "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = 0.0.9\n",
-        changelog,
+        versionFile: "MARKETING_VERSION = 0.1.0-beta.1\nCURRENT_PROJECT_VERSION = $(MARKETING_VERSION)\n",
       }),
-    /CURRENT_PROJECT_VERSION/,
+    /must be SemVer/,
   );
   assert.throws(
-    () => checkVersionConsistency({ versionFile: VERSION_FILE, changelog: "# Changelog\n" }),
-    /no section for version/,
-  );
-  assert.throws(
-    () => checkVersionConsistency({ versionFile: VERSION_FILE, changelog, expectedVersion: "0.2.0" }),
+    () => checkVersionConsistency({ versionFile: VERSION_FILE, expectedVersion: "0.2.0" }),
     /does not match expected 0\.2\.0/,
   );
 });
@@ -320,23 +337,166 @@ test("maintainReleaseProposal refuses to push when gh reports multiple open auto
   }
 });
 
-test("check-version CLI helper validates the repository files after a proposal", () => {
+test("listOpenAutoReleasePullRequests filters out cross-repository fork PRs", () => {
+  const calls = [];
+  const run = (command, args) => {
+    calls.push({ command, args });
+    return JSON.stringify([
+      { number: 5, isCrossRepository: true },
+      { number: 7, isCrossRepository: false, title: "chore: propose release v0.1.0" },
+    ]);
+  };
+  const prs = listOpenAutoReleasePullRequests({
+    rootDir: "/tmp/repo",
+    repo: "BuddyLabsCo/pin-glide-mac",
+    run,
+    gh: "gh",
+  });
+  assert.deepEqual(prs.map((pr) => pr.number), [7]);
+  assert.ok(calls[0].args.some((arg) => arg.includes("isCrossRepository")));
+});
+
+test("maintainReleaseProposal is a no-op on a merged auto-release commit before the tag exists", () => {
   const fixture = makeGitFixture();
+  const ghCalls = [];
+  const run = realGitWithGh((args) => {
+    ghCalls.push(args);
+    return "[]";
+  });
   try {
-    const versionFile = readFileSync(join(fixture.repo, "Config", "Version.xcconfig"), "utf8");
-    const changelog = readFileSync(join(fixture.repo, "CHANGELOG.md"), "utf8");
+    const mergedChangelog = updateChangelog(CHANGELOG_FILE, "0.1.0", "2026-12-28");
+    writeFileSync(join(fixture.repo, "CHANGELOG.md"), mergedChangelog);
+    fixture.git(fixture.repo, "add", "CHANGELOG.md");
+    fixture.git(fixture.repo, "commit", "-qm", "merge release proposal");
+    fixture.git(fixture.repo, "push", "-q", "origin", "main");
+    const beforeHead = fixture.git(fixture.repo, "rev-parse", "HEAD");
+    const result = maintainReleaseProposal({
+      rootDir: fixture.repo,
+      repo: "BuddyLabsCo/pin-glide-mac",
+      run,
+      date: "2026-12-28",
+    });
+    assert.equal(result.status, "noop");
+    assert.equal(result.pullRequest, "unchanged");
+    assert.equal(fixture.git(fixture.repo, "rev-parse", "HEAD"), beforeHead);
+    assert.equal(ghCalls.length, 0);
+    const branches = spawnSync("git", ["ls-remote", "--heads", fixture.remote, "auto-release"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.equal(branches, "");
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("maintainReleaseProposal preserves a higher remote auto-release version and its changelog edits", () => {
+  const fixture = makeGitFixture();
+  const ghCalls = [];
+  const run = realGitWithGh((args) => {
+    ghCalls.push(args);
+    if (args[0] === "pr" && args[1] === "list") {
+      return JSON.stringify([{ number: 8, title: "chore: propose release v0.1.2" }]);
+    }
+    return "";
+  });
+  try {
+    fixture.git(fixture.repo, "checkout", "-q", "-b", "auto-release");
+    writeFileSync(
+      join(fixture.repo, "Config", "Version.xcconfig"),
+      "MARKETING_VERSION = 0.1.2\nCURRENT_PROJECT_VERSION = $(MARKETING_VERSION)\n",
+    );
+    writeFileSync(
+      join(fixture.repo, "CHANGELOG.md"),
+      "# Changelog\n\n## [Unreleased]\n\n### Fixed\n\n- Maintainer edit on auto-release.\n",
+    );
+    fixture.git(fixture.repo, "add", "-A");
+    fixture.git(fixture.repo, "commit", "-qm", "maintainer proposal");
+    fixture.git(fixture.repo, "push", "-q", "origin", "auto-release");
+    fixture.git(fixture.repo, "checkout", "-q", "main");
+    fixture.git(fixture.repo, "branch", "-q", "-D", "auto-release");
+
+    const result = maintainReleaseProposal({
+      rootDir: fixture.repo,
+      repo: "BuddyLabsCo/pin-glide-mac",
+      run,
+      date: "2026-12-29",
+    });
+    assert.equal(result.version, "0.1.2");
+    assert.equal(result.pullRequest, "updated");
+    const changelog = fixture.git(fixture.remote, "show", "refs/heads/auto-release:CHANGELOG.md");
+    assert.match(changelog, /Maintainer edit on auto-release\./);
+    assert.match(changelog, /## \[0\.1\.2\] - 2026-12-29/);
+    const version = fixture.git(fixture.remote, "show", "refs/heads/auto-release:Config/Version.xcconfig");
+    assert.match(version, /MARKETING_VERSION = 0\.1\.2/);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("maintainReleaseProposal detects concurrent remote auto-release branch movement", () => {
+  const fixture = makeGitFixture();
+  let autoReleaseListCount = 0;
+  const run = realGitWithGh((args) => {
+    if (args[0] === "pr" && args[1] === "list") return "[]";
+    return "";
+  });
+  const wrappingRun = (command, args, options = {}) => {
+    if (
+      command === "git" &&
+      args[0] === "ls-remote" &&
+      args[2] === "refs/heads/auto-release"
+    ) {
+      autoReleaseListCount += 1;
+      if (autoReleaseListCount === 2) {
+        return `${"f".repeat(40)}\trefs/heads/auto-release\n`;
+      }
+    }
+    return run(command, args, options);
+  };
+  try {
     assert.throws(
-      () => checkVersionConsistency({ versionFile, changelog }),
-      /no section for version 0\.1\.0/,
+      () =>
+        maintainReleaseProposal({
+          rootDir: fixture.repo,
+          repo: "BuddyLabsCo/pin-glide-mac",
+          run: wrappingRun,
+          date: "2026-12-28",
+        }),
+      /Race detected: remote auto-release branch moved/,
     );
-    const proposalChangelog = updateChangelog(changelog, "0.1.0", "2026-12-28");
-    assert.equal(
-      checkVersionConsistency({
-        versionFile: updateVersionXcconfig(versionFile, "0.1.0"),
-        changelog: proposalChangelog,
-      }).version,
-      "0.1.0",
+    const branches = spawnSync("git", ["ls-remote", "--heads", fixture.remote, "auto-release"], {
+      encoding: "utf8",
+    }).stdout.trim();
+    assert.equal(branches, "");
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test("check-version CLI and parseCliArgs validate the repository version file", () => {
+  const fixture = makeGitFixture();
+  const script = fileURLToPath(new URL("./propose-release.mjs", import.meta.url));
+  try {
+    const ok = spawnSync(process.execPath, [script, "--root", fixture.repo, "--check-version"], {
+      encoding: "utf8",
+    });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /Version 0\.1\.0 is consistent/);
+    writeFileSync(
+      join(fixture.repo, "Config", "Version.xcconfig"),
+      "MARKETING_VERSION = 0.1.0\nCURRENT_PROJECT_VERSION = 0.1.0\n",
     );
+    const bad = spawnSync(process.execPath, [script, "--root", fixture.repo, "--check-version"], {
+      encoding: "utf8",
+    });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /CURRENT_PROJECT_VERSION must be \$\(MARKETING_VERSION\)/);
+    const args = parseCliArgs(["--check-version", "--root", fixture.repo], {
+      GITHUB_REPOSITORY: "o/r",
+    });
+    assert.equal(args.checkVersion, true);
+    assert.equal(args.repo, "o/r");
+    assert.equal(args.rootDir, fixture.repo);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

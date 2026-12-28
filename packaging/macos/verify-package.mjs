@@ -3,13 +3,12 @@ import {
   lstatSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   readlinkSync,
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
 import {
   APP_NAME,
   DEFAULT_ROOT,
@@ -38,6 +37,7 @@ const USAGE = `Usage: node packaging/macos/verify-package.mjs --dmg <path> [opti
 
 Options:
   --dmg <path>          Path to Pin-Glide-arm64*.dmg
+  --candidate-dir <dir> Read dmg, mode, and version from release-candidate.json
   --mode <mode>         signed | unsigned (inferred from filename when omitted)
   --root <path>         Repository root (default: ${DEFAULT_ROOT})
   --service-url <url>   Expected exact HTTPS PinGlideServiceURL (default: PINGLIDE_SERVICE_URL env)
@@ -150,16 +150,19 @@ export function validateDylibDependencies(output) {
     .map((line) => line.trim())
     .filter(Boolean);
   const dependencies = [];
+  const violations = [];
   for (const line of lines) {
     if (line.endsWith(":") || line.startsWith("Shared libraries")) continue;
-    const match = /^(\S+)(?:\s+\(.*\))?$/.exec(line);
-    if (!match) continue;
-    dependencies.push(match[1]);
+    const match = /^(.+?)\s+\(compatibility version [^)]*\)$/.exec(line);
+    if (!match) {
+      violations.push(`Unparseable Mach-O dependency line '${line}'`);
+      continue;
+    }
+    dependencies.push(match[1].trim());
   }
-  if (dependencies.length === 0) {
+  if (dependencies.length === 0 && violations.length === 0) {
     return ["Mach-O dependency list was empty or unparseable"];
   }
-  const violations = [];
   for (const dependency of dependencies) {
     const allowed = dependency.startsWith("/System/Library/") || dependency.startsWith("/usr/lib/");
     if (!allowed || dependency.includes("ReceiverCoreFFI")) {
@@ -205,7 +208,7 @@ export function verifyMountedPackage({
   expectedVersion,
   expectedServiceUrl = null,
   run = defaultRun,
-  fsOps = { existsSync, lstatSync, readdirSync, readlinkSync },
+  fsOps = { existsSync, lstatSync, readlinkSync },
 } = {}) {
   const violations = [];
   const appPath = join(mountPoint, APP_NAME);
@@ -294,6 +297,7 @@ export function verifyDmg({
   expectedServiceUrl = null,
   run = defaultRun,
   tmpBase = tmpdir(),
+  env = process.env,
 } = {}) {
   const resolvedDmg = resolve(dmgPath);
   if (!existsSync(resolvedDmg)) {
@@ -308,7 +312,7 @@ export function verifyDmg({
     parseVersionXcconfig(readFileSync(join(rootDir, "Config", "Version.xcconfig"), "utf8"));
   const serviceUrl =
     expectedServiceUrl ??
-    (process.env.PINGLIDE_SERVICE_URL ? process.env.PINGLIDE_SERVICE_URL : null);
+    (env.PINGLIDE_SERVICE_URL ? env.PINGLIDE_SERVICE_URL : null);
   if (serviceUrl) validateServiceOrigin(serviceUrl);
 
   run("hdiutil", ["verify", resolvedDmg], { capture: true });
@@ -358,6 +362,7 @@ export function verifyDmg({
 export function parseCliArgs(argv) {
   const parsed = {
     dmgPath: null,
+    candidateDir: null,
     mode: null,
     rootDir: DEFAULT_ROOT,
     expectedServiceUrl: null,
@@ -367,6 +372,9 @@ export function parseCliArgs(argv) {
     const arg = argv[index];
     if (arg === "--dmg") {
       parsed.dmgPath = resolve(requireOptionValue(argv, index, arg));
+      index += 1;
+    } else if (arg === "--candidate-dir") {
+      parsed.candidateDir = resolve(requireOptionValue(argv, index, arg));
       index += 1;
     } else if (arg === "--mode") {
       parsed.mode = requireOptionValue(argv, index, arg);
@@ -392,15 +400,26 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     if (args.help) {
       console.log(USAGE);
     } else {
-      if (!args.dmgPath) throw new Error(`Missing required --dmg option\n${USAGE}`);
+      let { dmgPath, mode } = args;
+      let expectedVersion = null;
+      if (args.candidateDir) {
+        const candidate = JSON.parse(
+          readFileSync(join(args.candidateDir, "release-candidate.json"), "utf8"),
+        );
+        dmgPath ??= join(args.candidateDir, candidate.dmg.filename);
+        mode ??= candidate.signing_mode;
+        expectedVersion = candidate.version;
+      }
+      if (!dmgPath) throw new Error(`Missing required --dmg or --candidate-dir option\n${USAGE}`);
       const result = verifyDmg({
-        dmgPath: args.dmgPath,
-        mode: args.mode,
+        dmgPath,
+        mode,
         rootDir: args.rootDir,
+        expectedVersion,
         expectedServiceUrl: args.expectedServiceUrl,
       });
       console.log(
-        `Verified ${args.dmgPath} (v${result.info.CFBundleShortVersionString}, Pin Glide / 鹊信).`,
+        `Verified ${dmgPath} (v${result.info.CFBundleShortVersionString}, Pin Glide / 鹊信).`,
       );
     }
   } catch (error) {

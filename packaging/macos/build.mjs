@@ -11,13 +11,14 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { sha256Hex } from "../../scripts/quality/install-tools.mjs";
+import { resolveBinDir, sha256Hex } from "../../scripts/quality/install-tools.mjs";
 import { requireOptionValue } from "../../scripts/quality/options.mjs";
 
 export const DEFAULT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -191,21 +192,25 @@ export function resolveSigningMode({
     }
     return { mode: "unsigned", source: "explicit" };
   }
-  if (signed) {
-    if (allSecrets) {
-      return { mode: "signed", source: "env", secrets: collectSecrets(env) };
-    }
-    if (!identity || !keychainProfile) {
-      throw new Error(
-        "Local --signed requires both --identity (local Developer ID Application identity) and --keychain-profile (notarytool --keychain-profile).",
-      );
-    }
-    return { mode: "signed", source: "local", identity, keychainProfile };
-  }
   if (allSecrets) {
     return { mode: "signed", source: "env", secrets: collectSecrets(env) };
   }
+  if (signed) return localSignedPlan(identity, keychainProfile);
   return { mode: "unsigned", source: "default" };
+}
+
+function localSignedPlan(identity, keychainProfile) {
+  if (!identity || !keychainProfile) {
+    throw new Error(
+      "Local --signed requires both --identity (local Developer ID Application identity) and --keychain-profile (notarytool --keychain-profile).",
+    );
+  }
+  if (!identity.startsWith("Developer ID Application:")) {
+    throw new Error(
+      `Local --identity must be a Developer ID Application identity (got '${identity}').`,
+    );
+  }
+  return { mode: "signed", source: "local", identity, keychainProfile };
 }
 
 function collectSecrets(env) {
@@ -301,12 +306,29 @@ export function assertCoreNotLocalSymlink(rootDir = DEFAULT_ROOT) {
   }
 }
 
+function decodeBase64Strict(value, label) {
+  const normalized = String(value ?? "").replace(/\s+/g, "");
+  if (
+    normalized.length === 0 ||
+    normalized.length % 4 !== 0 ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(normalized)
+  ) {
+    throw new Error(`${label} must be valid non-empty base64.`);
+  }
+  const buffer = Buffer.from(normalized, "base64");
+  if (buffer.length === 0 || buffer.toString("base64") !== normalized) {
+    throw new Error(`${label} must be valid non-empty base64.`);
+  }
+  return buffer;
+}
+
 export async function withCiSigningKeychain(
   {
     secrets,
     run = defaultRun,
     tmpBase = tmpdir(),
     randomPassword = () => randomBytes(24).toString("hex"),
+    env = process.env,
   },
   callback,
 ) {
@@ -316,36 +338,47 @@ export async function withCiSigningKeychain(
   const p12Path = join(tempDir, "DeveloperID.p12");
   const p8Path = join(tempDir, "AuthKey.p8");
   const keychainPassword = randomPassword();
-  const sensitive = [
-    keychainPassword,
-    secrets.p12Password,
-    secrets.p12Base64,
-    secrets.p8Base64,
-    secrets.keyId,
-    secrets.issuerId,
-  ];
+  let p12Buffer = null;
+  let p8Buffer = null;
+  let p8Text = "";
+  let sensitive = [];
   let originalKeychains = [];
   let created = false;
   let searchListChanged = false;
   let callbackError = null;
   try {
+    p12Buffer = decodeBase64Strict(secrets.p12Base64, "APPLE_DEVELOPER_ID_CERT_P12_BASE64");
+    p8Buffer = decodeBase64Strict(secrets.p8Base64, "APPLE_NOTARY_KEY_P8_BASE64");
+    p8Text = p8Buffer.toString("utf8");
+    sensitive = [
+      keychainPassword,
+      secrets.p12Password,
+      secrets.p12Base64,
+      secrets.p8Base64,
+      secrets.keyId,
+      secrets.issuerId,
+      p8Text,
+    ];
     originalKeychains = parseKeychainList(
-      run("security", ["list-keychains", "-d", "user"], { capture: true }),
+      run("security", ["list-keychains", "-d", "user"], { capture: true, env }),
     );
-    writeFileSync(p12Path, Buffer.from(secrets.p12Base64, "base64"));
+    writeFileSync(p12Path, p12Buffer);
     chmodSync(p12Path, 0o600);
-    writeFileSync(p8Path, Buffer.from(secrets.p8Base64, "base64"));
+    writeFileSync(p8Path, p8Buffer);
     chmodSync(p8Path, 0o600);
 
     run("security", ["create-keychain", "-p", keychainPassword, keychainPath], {
       secrets: sensitive,
+      env,
     });
     created = true;
     run("security", ["set-keychain-settings", "-lut", "21600", keychainPath], {
       secrets: sensitive,
+      env,
     });
     run("security", ["unlock-keychain", "-p", keychainPassword, keychainPath], {
       secrets: sensitive,
+      env,
     });
     run(
       "security",
@@ -361,7 +394,7 @@ export async function withCiSigningKeychain(
         "-T",
         "/usr/bin/security",
       ],
-      { secrets: sensitive },
+      { secrets: sensitive, env },
     );
     run(
       "security",
@@ -374,18 +407,20 @@ export async function withCiSigningKeychain(
         keychainPassword,
         keychainPath,
       ],
-      { secrets: sensitive },
+      { secrets: sensitive, env },
     );
     run("security", ["list-keychains", "-d", "user", "-s", keychainPath, ...originalKeychains], {
       secrets: sensitive,
+      env,
     });
     searchListChanged = true;
     const identityOutput = run("security", ["find-identity", "-v", "-p", "codesigning", keychainPath], {
       capture: true,
       secrets: sensitive,
+      env,
     });
     const identity = assertSingleDeveloperIdIdentity(identityOutput);
-    return await callback({ keychainPath, p8Path, identity });
+    return await callback({ keychainPath, p8Path, identity, p8Text });
   } catch (error) {
     callbackError = error;
     throw error;
@@ -393,14 +428,14 @@ export async function withCiSigningKeychain(
     let cleanupError = null;
     if (searchListChanged) {
       try {
-        run("security", ["list-keychains", "-d", "user", "-s", ...originalKeychains]);
+        run("security", ["list-keychains", "-d", "user", "-s", ...originalKeychains], { env });
       } catch (error) {
         cleanupError = error;
       }
     }
     if (created) {
       try {
-        run("security", ["delete-keychain", keychainPath]);
+        run("security", ["delete-keychain", keychainPath], { env });
       } catch (error) {
         cleanupError ??= error;
       }
@@ -442,18 +477,33 @@ function removeDSStore(rootDir) {
   }
 }
 
-export function signAdHocApp({ appPath, run = defaultRun }) {
-  run("codesign", ["--force", "--sign", "-", appPath]);
-  run("codesign", ["--verify", "--deep", "--strict", appPath]);
+export function signAdHocApp({ appPath, run = defaultRun, env = process.env }) {
+  run("codesign", ["--force", "--sign", "-", appPath], { env });
+  run("codesign", ["--verify", "--deep", "--strict", appPath], { env });
   const details = run("codesign", ["-dv", "--verbose=4", appPath], {
     includeStderr: true,
     capture: true,
+    env,
   });
   assertSignature(details, "Signature=adhoc");
   return { mode: "unsigned" };
 }
 
-async function notarizeAndStaple({ dmgPath, authArgs, p8Secrets, run }) {
+function fetchNotaryLog({ submissionId, authArgs, p8Secrets, run, env }) {
+  if (!submissionId) return "";
+  try {
+    const logDetail = run(
+      "xcrun",
+      ["notarytool", "log", submissionId, ...authArgs, "--output-format", "json"],
+      { capture: true, secrets: p8Secrets, env },
+    );
+    return `\nNotary log:\n${redactSecrets(logDetail, p8Secrets)}`;
+  } catch (logError) {
+    return `\nUnable to fetch notarytool log: ${redactSecrets(logError.message, p8Secrets)}`;
+  }
+}
+
+async function notarizeAndStaple({ dmgPath, authArgs, p8Secrets, run, env = process.env }) {
   const submitArgs = [
     "notarytool",
     "submit",
@@ -467,66 +517,66 @@ async function notarizeAndStaple({ dmgPath, authArgs, p8Secrets, run }) {
   ];
   let submitOutput = "";
   try {
-    submitOutput = run("xcrun", submitArgs, { capture: true, secrets: p8Secrets });
+    submitOutput = run("xcrun", submitArgs, { capture: true, secrets: p8Secrets, env });
   } catch (error) {
     const parsed = parseNotarySubmission(error.message);
-    let logDetail = "";
-    if (parsed.id) {
-      try {
-        logDetail = run("xcrun", ["notarytool", "log", parsed.id, ...authArgs, "--output-format", "json"], {
-          capture: true,
-          secrets: p8Secrets,
-        });
-      } catch (logError) {
-        logDetail = `Unable to fetch notarytool log: ${logError.message}`;
-      }
-    }
+    const logDetail = fetchNotaryLog({
+      submissionId: parsed.id,
+      authArgs,
+      p8Secrets,
+      run,
+      env,
+    });
     throw new Error(
-      `Notarization failed for ${basename(dmgPath)}: ${redactSecrets(error.message, p8Secrets)}${logDetail ? `\nNotary log:\n${redactSecrets(logDetail, p8Secrets)}` : ""}`,
+      `Notarization failed for ${basename(dmgPath)}: ${redactSecrets(error.message, p8Secrets)}${logDetail}`,
     );
   }
   const parsed = parseNotarySubmission(submitOutput);
-  if (parsed.status && parsed.status !== "Accepted") {
-    let logDetail = "";
-    if (parsed.id) {
-      logDetail = run("xcrun", ["notarytool", "log", parsed.id, ...authArgs, "--output-format", "json"], {
-        capture: true,
-        secrets: p8Secrets,
-      });
-    }
+  if (parsed.status !== "Accepted") {
+    const logDetail = fetchNotaryLog({
+      submissionId: parsed.id,
+      authArgs,
+      p8Secrets,
+      run,
+      env,
+    });
     throw new Error(
-      `Notarization status was ${parsed.status} for ${basename(dmgPath)}${logDetail ? `\nNotary log:\n${redactSecrets(logDetail, p8Secrets)}` : ""}`,
+      `Notarization status was ${parsed.status ?? "<missing>"} for ${basename(dmgPath)}${logDetail}`,
     );
   }
-  run("xcrun", ["stapler", "staple", dmgPath]);
-  run("xcrun", ["stapler", "validate", dmgPath]);
+  run("xcrun", ["stapler", "staple", dmgPath], { env });
+  run("xcrun", ["stapler", "validate", dmgPath], { env });
   return parsed;
 }
 
-export function createStagingDirectory({ appPath, stageDir, run = defaultRun }) {
+export function createStagingDirectory({ appPath, stageDir, run = defaultRun, env = process.env }) {
   mkdirSync(stageDir, { recursive: true });
   const stagedApp = join(stageDir, APP_NAME);
   cpSync(appPath, stagedApp, { recursive: true, verbatimSymlinks: true });
   removeDSStore(stageDir);
-  run("xattr", ["-cr", stageDir]);
+  run("xattr", ["-cr", stageDir], { env });
   symlinkSync("/Applications", join(stageDir, "Applications"));
   return stagedApp;
 }
 
-export function createDeterministicDmg({ stageDir, dmgPath, run = defaultRun }) {
-  run("hdiutil", [
-    "create",
-    "-fs",
-    "HFS+",
-    "-format",
-    "UDZO",
-    "-volname",
-    "Pin Glide",
-    "-srcfolder",
-    stageDir,
-    "-ov",
-    dmgPath,
-  ]);
+export function createDeterministicDmg({ stageDir, dmgPath, run = defaultRun, env = process.env }) {
+  run(
+    "hdiutil",
+    [
+      "create",
+      "-fs",
+      "HFS+",
+      "-format",
+      "UDZO",
+      "-volname",
+      "Pin Glide",
+      "-srcfolder",
+      stageDir,
+      "-ov",
+      dmgPath,
+    ],
+    { env },
+  );
   return dmgPath;
 }
 
@@ -544,6 +594,9 @@ export function writeChecksums({ outputDir, dmgFilename, sha256 }) {
 export function parseVersionXcconfig(text) {
   const match = /^\s*MARKETING_VERSION\s*=\s*(\S+)\s*$/m.exec(text ?? "");
   if (!match) throw new Error("Config/Version.xcconfig is missing MARKETING_VERSION.");
+  if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(match[1])) {
+    throw new Error(`MARKETING_VERSION '${match[1]}' must be stable SemVer X.Y.Z.`);
+  }
   return match[1];
 }
 
@@ -554,28 +607,32 @@ export function writeReleaseCandidate({
   mode,
   dmgFilename,
   dmgSha256,
+  dmgSize,
   checksumSha256,
+  checksumSize,
 }) {
   const candidate = {
     schema_version: 1,
     version,
     tag: `v${version}`,
-    commit_sha: commitSha,
-    mode,
-    dmg_filename: dmgFilename,
-    dmg_sha256: dmgSha256,
-    checksum_filename: SHA256SUMS_NAME,
-    checksum_sha256: checksumSha256,
+    commit: commitSha,
+    signing_mode: mode,
+    dmg: { filename: dmgFilename, sha256: dmgSha256, size: dmgSize },
+    checksums: {
+      filename: SHA256SUMS_NAME,
+      sha256: checksumSha256,
+      size: checksumSize,
+    },
   };
   const candidatePath = join(outputDir, RELEASE_CANDIDATE_NAME);
   writeFileSync(candidatePath, `${JSON.stringify(candidate, null, 2)}\n`, "utf8");
   return { candidatePath, candidate };
 }
 
-function ensureXcodeProject({ rootDir, run = defaultRun }) {
-  const xcodegen = join(rootDir, "target", "quality-tools", "bin", "xcodegen");
+function ensureXcodeProject({ rootDir, run = defaultRun, env = process.env }) {
+  const xcodegen = join(resolveBinDir(env), "xcodegen");
   if (existsSync(xcodegen)) {
-    run(xcodegen, ["generate", "--spec", "project.yml"], { cwd: rootDir });
+    run(xcodegen, ["generate", "--spec", "project.yml"], { cwd: rootDir, env });
     return;
   }
   if (!existsSync(join(rootDir, "PinGlide.xcodeproj"))) {
@@ -583,6 +640,87 @@ function ensureXcodeProject({ rootDir, run = defaultRun }) {
       "PinGlide.xcodeproj is missing and pinned XcodeGen was not found. Run node scripts/quality/install-tools.mjs.",
     );
   }
+}
+
+async function signAndNotarizeDmg({
+  plan,
+  appPath,
+  stageDir,
+  tempDmgPath,
+  run,
+  tmpBase,
+  env,
+}) {
+  const signApp = (signArgs, sensitive = []) => {
+    run("codesign", ["--force", "--options", "runtime", "--timestamp", ...signArgs, appPath], {
+      secrets: sensitive,
+      env,
+    });
+    run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], {
+      secrets: sensitive,
+      env,
+    });
+  };
+  const buildUnsignedDmg = () => {
+    createStagingDirectory({ appPath, stageDir, run, env });
+    createDeterministicDmg({ stageDir, dmgPath: tempDmgPath, run, env });
+  };
+  const signDmg = (signArgs, sensitive = []) => {
+    run("codesign", ["--force", "--timestamp", ...signArgs, tempDmgPath], {
+      secrets: sensitive,
+      env,
+    });
+    run("codesign", ["--verify", "--strict", "--verbose=2", tempDmgPath], {
+      secrets: sensitive,
+      env,
+    });
+  };
+
+  if (plan.source === "local") {
+    signApp(["--sign", plan.identity]);
+    buildUnsignedDmg();
+    signDmg(["--sign", plan.identity]);
+    await notarizeAndStaple({
+      dmgPath: tempDmgPath,
+      authArgs: ["--keychain-profile", plan.keychainProfile],
+      p8Secrets: [],
+      run,
+      env,
+    });
+    return;
+  }
+
+  await withCiSigningKeychain(
+    { secrets: plan.secrets, run, tmpBase, env },
+    async ({ keychainPath, p8Path, identity, p8Text }) => {
+      const sensitive = [
+        plan.secrets.p12Password,
+        plan.secrets.p12Base64,
+        plan.secrets.p8Base64,
+        p8Text,
+        plan.secrets.keyId,
+        plan.secrets.issuerId,
+      ];
+      const signArgs = ["--sign", identity, "--keychain", keychainPath];
+      signApp(signArgs, sensitive);
+      buildUnsignedDmg();
+      signDmg(signArgs, sensitive);
+      await notarizeAndStaple({
+        dmgPath: tempDmgPath,
+        authArgs: [
+          "--key",
+          p8Path,
+          "--key-id",
+          plan.secrets.keyId,
+          "--issuer",
+          plan.secrets.issuerId,
+        ],
+        p8Secrets: sensitive,
+        run,
+        env,
+      });
+    },
+  );
 }
 
 export async function buildPackage({
@@ -603,173 +741,91 @@ export async function buildPackage({
   const serviceUrl = validateServiceOrigin(env.PINGLIDE_SERVICE_URL);
   assertCoreNotLocalSymlink(rootDir);
   const plan = resolveSigningMode({ env, signed, unsigned, identity, keychainProfile });
-  run(nodePath, ["scripts/core/sync.mjs", "--check"], { cwd: rootDir });
-  ensureXcodeProject({ rootDir, run });
+  let candidateVersion = null;
+  if (candidate) {
+    if (!commitSha || !/^[0-9a-f]{40}$/.test(commitSha)) {
+      throw new Error("--candidate requires a 40-character --commit-sha.");
+    }
+    candidateVersion = parseVersionXcconfig(
+      readFileSync(join(rootDir, "Config", "Version.xcconfig"), "utf8"),
+    );
+  }
+  const runEnv = { ...process.env, ...env };
+  run(nodePath, ["scripts/core/sync.mjs", "--check"], { cwd: rootDir, env: runEnv });
+  ensureXcodeProject({ rootDir, run, env: runEnv });
 
   const derivedDataPath = join(rootDir, "target", "packaging-derived-data");
-  run(
-    xcodebuild,
-    [
-      "-project",
-      "PinGlide.xcodeproj",
-      "-scheme",
-      "PinGlide",
-      "-configuration",
-      "Release",
-      "-destination",
-      "platform=macOS,arch=arm64",
-      "-derivedDataPath",
-      derivedDataPath,
-      "CODE_SIGNING_ALLOWED=NO",
-      `PINGLIDE_SERVICE_URL=${serviceUrl}`,
-      "build",
-    ],
-    { cwd: rootDir, capture: true },
-  );
-  const appPath = join(derivedDataPath, "Build", "Products", "Release", APP_NAME);
-  if (!existsSync(appPath)) {
-    throw new Error(`Release app was not produced at ${appPath}`);
-  }
-
+  const resolvedOutputDir = resolve(outputDir);
   const dmgFilename = DMG_FILENAMES[plan.mode];
-  mkdirSync(resolve(outputDir), { recursive: true });
-  const workspace = mkdtempSync(join(resolve(outputDir), ".packaging-"));
-  chmodSync(workspace, 0o700);
+  let workspace = null;
   try {
+    rmSync(derivedDataPath, { recursive: true, force: true });
+    run(
+      xcodebuild,
+      [
+        "-project",
+        "PinGlide.xcodeproj",
+        "-scheme",
+        "PinGlide",
+        "-configuration",
+        "Release",
+        "-destination",
+        "platform=macOS,arch=arm64",
+        "-derivedDataPath",
+        derivedDataPath,
+        "CODE_SIGNING_ALLOWED=NO",
+        `PINGLIDE_SERVICE_URL=${serviceUrl}`,
+        "build",
+      ],
+      { cwd: rootDir, capture: true, env: runEnv },
+    );
+    const appPath = join(derivedDataPath, "Build", "Products", "Release", APP_NAME);
+    if (!existsSync(appPath)) {
+      throw new Error(`Release app was not produced at ${appPath}`);
+    }
+
+    mkdirSync(resolvedOutputDir, { recursive: true });
+    workspace = mkdtempSync(join(resolvedOutputDir, ".packaging-"));
+    chmodSync(workspace, 0o700);
     const stageDir = join(workspace, "stage");
     const tempDmgPath = join(workspace, dmgFilename);
     if (plan.mode === "unsigned") {
-      signAdHocApp({ appPath, run });
-      createStagingDirectory({ appPath, stageDir, run });
-      createDeterministicDmg({ stageDir, dmgPath: tempDmgPath, run });
-    } else if (plan.source === "local") {
-      const sensitive = [];
-      run(
-        "codesign",
-        [
-          "--force",
-          "--options",
-          "runtime",
-          "--timestamp",
-          "--sign",
-          plan.identity,
-          appPath,
-        ],
-        { secrets: sensitive },
-      );
-      run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath]);
-      createStagingDirectory({ appPath, stageDir, run });
-      createDeterministicDmg({ stageDir, dmgPath: tempDmgPath, run });
-      run("codesign", [
-        "--force",
-        "--options",
-        "runtime",
-        "--timestamp",
-        "--sign",
-        plan.identity,
-        tempDmgPath,
-      ]);
-      run("codesign", ["--verify", "--strict", "--verbose=2", tempDmgPath]);
-      await notarizeAndStaple({
-        dmgPath: tempDmgPath,
-        authArgs: ["--keychain-profile", plan.keychainProfile],
-        p8Secrets: [],
-        run,
-      });
+      signAdHocApp({ appPath, run, env: runEnv });
+      createStagingDirectory({ appPath, stageDir, run, env: runEnv });
+      createDeterministicDmg({ stageDir, dmgPath: tempDmgPath, run, env: runEnv });
     } else {
-      let prepareStaged = false;
-      await withCiSigningKeychain(
-        { secrets: plan.secrets, run, tmpBase },
-        async ({ keychainPath, p8Path, identity: signingIdentity }) => {
-          const sensitive = [
-            plan.secrets.p12Password,
-            plan.secrets.p12Base64,
-            plan.secrets.p8Base64,
-            plan.secrets.keyId,
-            plan.secrets.issuerId,
-          ];
-          run(
-            "codesign",
-            [
-              "--force",
-              "--options",
-              "runtime",
-              "--timestamp",
-              "--sign",
-              signingIdentity,
-              "--keychain",
-              keychainPath,
-              appPath,
-            ],
-            { secrets: sensitive },
-          );
-          run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", appPath], {
-            secrets: sensitive,
-          });
-          prepareStaged = true;
-          createStagingDirectory({ appPath, stageDir, run });
-          createDeterministicDmg({ stageDir, dmgPath: tempDmgPath, run });
-          run(
-            "codesign",
-            [
-              "--force",
-              "--options",
-              "runtime",
-              "--timestamp",
-              "--sign",
-              signingIdentity,
-              "--keychain",
-              keychainPath,
-              tempDmgPath,
-            ],
-            { secrets: sensitive },
-          );
-          run("codesign", ["--verify", "--strict", "--verbose=2", tempDmgPath], {
-            secrets: sensitive,
-          });
-          await notarizeAndStaple({
-            dmgPath: tempDmgPath,
-            authArgs: [
-              "--key",
-              p8Path,
-              "--key-id",
-              plan.secrets.keyId,
-              "--issuer",
-              plan.secrets.issuerId,
-            ],
-            p8Secrets: sensitive,
-            run,
-          });
-        },
-      );
-      if (!prepareStaged) throw new Error("Signing did not stage the application.");
+      await signAndNotarizeDmg({
+        plan,
+        appPath,
+        stageDir,
+        tempDmgPath,
+        run,
+        tmpBase,
+        env: runEnv,
+      });
     }
 
-    const finalDmgPath = join(resolve(outputDir), dmgFilename);
+    const finalDmgPath = join(resolvedOutputDir, dmgFilename);
     renameSync(tempDmgPath, finalDmgPath);
     const dmgSha256 = sha256File(finalDmgPath);
     const { checksumPath, content } = writeChecksums({
-      outputDir: resolve(outputDir),
+      outputDir: resolvedOutputDir,
       dmgFilename,
       sha256: dmgSha256,
     });
     const checksumSha256 = sha256Hex(content);
     let candidateResult = null;
     if (candidate) {
-      if (!commitSha || !/^[0-9a-f]{40}$/.test(commitSha)) {
-        throw new Error("--candidate requires a 40-character --commit-sha.");
-      }
-      const version = parseVersionXcconfig(
-        readFileSync(join(rootDir, "Config", "Version.xcconfig"), "utf8"),
-      );
       candidateResult = writeReleaseCandidate({
-        outputDir: resolve(outputDir),
-        version,
+        outputDir: resolvedOutputDir,
+        version: candidateVersion,
         commitSha,
         mode: plan.mode,
         dmgFilename,
         dmgSha256,
+        dmgSize: statSync(finalDmgPath).size,
         checksumSha256,
+        checksumSize: Buffer.byteLength(content, "utf8"),
       });
     }
     return {
@@ -784,8 +840,8 @@ export async function buildPackage({
       serviceUrl,
     };
   } finally {
-    rmSync(workspace, { recursive: true, force: true });
-    rmSync(join(rootDir, "target", "packaging-derived-data"), { recursive: true, force: true });
+    if (workspace) rmSync(workspace, { recursive: true, force: true });
+    rmSync(derivedDataPath, { recursive: true, force: true });
   }
 }
 

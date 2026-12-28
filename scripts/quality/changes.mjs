@@ -23,48 +23,52 @@ export function parseNulPaths(output) {
   return output.split("\0").filter((entry) => entry.length > 0);
 }
 
-export function isMacOSPath(filePath) {
-  const path = normalizePath(filePath);
-  if (
-    path.startsWith("PinGlide/") ||
-    path.startsWith("Tests/") ||
-    path.startsWith("Config/") ||
-    path.startsWith("scripts/core/") ||
-    path.startsWith("scripts/quality/") ||
-    path.startsWith("scripts/release/") ||
-    path.startsWith(".github/actions/")
-  ) {
-    return true;
-  }
-  if (
-    path === "project.yml" ||
-    path === "core.lock.json" ||
-    path === ".swift-format" ||
-    path === ".swiftlint.yml" ||
-    path === ".github/workflows/ci.yml" ||
-    path === ".github/workflows/auto-release-pr.yml" ||
-    path === ".github/workflows/development-packaging.yml" ||
-    path === ".github/workflows/production-release.yml"
-  ) {
-    return true;
-  }
-  return path.startsWith("packaging/macos/") && !path.endsWith(".md");
+const MACOS_PREFIXES = [
+  "PinGlide/",
+  "Tests/",
+  "Config/",
+  "scripts/core/",
+  "scripts/quality/",
+  ".github/actions/",
+];
+const MACOS_FILES = new Set([
+  "project.yml",
+  "core.lock.json",
+  ".swift-format",
+  ".swiftlint.yml",
+  ".github/workflows/ci.yml",
+  ".github/workflows/development-packaging.yml",
+  ".github/workflows/production-release.yml",
+]);
+const PACKAGING_PREFIXES = [
+  "Config/",
+  "PinGlide/Resources/",
+  "scripts/core/",
+  "scripts/quality/",
+  ".github/actions/",
+];
+const PACKAGING_FILES = new Set([
+  "project.yml",
+  "core.lock.json",
+  ".github/workflows/ci.yml",
+  ".github/workflows/development-packaging.yml",
+  ".github/workflows/production-release.yml",
+]);
+
+function matchesPathSet(path, prefixes, files) {
+  return prefixes.some((prefix) => path.startsWith(prefix)) || files.has(path);
 }
 
-export function isPackagingPath(filePath) {
-  const path = normalizePath(filePath);
-  if (
-    path.startsWith("packaging/macos/") ||
-    path.startsWith("Config/") ||
-    path.startsWith("PinGlide/Resources/") ||
-    path.startsWith("scripts/core/") ||
-    path.startsWith("scripts/release/") ||
-    path.startsWith(".github/workflows/")
-  ) {
-    return true;
-  }
-  return path === "project.yml" || path === "core.lock.json";
+function pathClassifier(prefixes, files) {
+  return (filePath) => {
+    const path = normalizePath(filePath);
+    if (path.startsWith("packaging/macos/")) return !path.endsWith(".md");
+    return matchesPathSet(path, prefixes, files);
+  };
 }
+
+export const isMacOSPath = pathClassifier(MACOS_PREFIXES, MACOS_FILES);
+export const isPackagingPath = pathClassifier(PACKAGING_PREFIXES, PACKAGING_FILES);
 
 const CATEGORY_RULES = {
   macos: { predicate: isMacOSPath, failOpen: failOpenClassification },
