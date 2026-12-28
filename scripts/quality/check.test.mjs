@@ -370,6 +370,8 @@ test("runTestGate runs Node 24 suites plus ad-hoc signed xcodebuild test across 
     "project.yml": VALID_PROJECT_YML,
     "scripts/core/sync.test.mjs": "// test\n",
     "scripts/quality/check.test.mjs": "// test\n",
+    "scripts/release/propose-release.test.mjs": "// test\n",
+    "packaging/macos/build.test.mjs": "// test\n",
   });
   const binDir = makeFakeTools(root);
   const calls = [];
@@ -382,13 +384,15 @@ test("runTestGate runs Node 24 suites plus ad-hoc signed xcodebuild test across 
     mkdirSync(absoluteBundle, { recursive: true });
     writeFileSync(join(absoluteBundle, "stale-marker"), "stale");
     const result = runTestGate({ rootDir: root, run, binDir, nodePath: "/node", resultBundle: absoluteBundle });
-    assert.equal(result.testFiles, 2);
+    assert.equal(result.testFiles, 4);
     assert.equal(existsSync(join(absoluteBundle, "stale-marker")), false);
     assert.equal(calls[0].command, "/node");
     assert.deepEqual(calls[0].args, [
       "--test",
+      "packaging/macos/build.test.mjs",
       "scripts/core/sync.test.mjs",
       "scripts/quality/check.test.mjs",
+      "scripts/release/propose-release.test.mjs",
     ]);
     assert.ok(calls[1].command.endsWith("xcodegen"));
     const xcodebuildCall = calls[2];

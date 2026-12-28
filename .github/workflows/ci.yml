@@ -19,6 +19,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       macos: ${{ steps.changes.outputs.macos }}
+      packaging: ${{ steps.packaging.outputs.packaging }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -35,11 +36,24 @@ jobs:
           CHANGE_HEAD: ${{ github.sha }}
         run: node scripts/quality/changes.mjs --base "$CHANGE_BASE" --head "$CHANGE_HEAD" --github-output "$GITHUB_OUTPUT"
 
+      - name: Classify packaging inputs
+        id: packaging
+        env:
+          CHANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CHANGE_HEAD: ${{ github.sha }}
+        run: node scripts/quality/changes.mjs --category packaging --base "$CHANGE_BASE" --head "$CHANGE_HEAD" --github-output "$GITHUB_OUTPUT"
+
       - name: Test quality scripts
         run: node --test scripts/quality/*.test.mjs
 
       - name: Test Core sync scripts
         run: node --test scripts/core/*.test.mjs
+
+      - name: Test release and packaging scripts
+        run: node --test scripts/release/*.test.mjs packaging/macos/*.test.mjs
+
+      - name: Check release proposal version file
+        run: node scripts/release/propose-release.mjs --check-version
 
       - name: Check Swift line limits, imports, and SwiftPM boundaries statically
         run: node scripts/quality/check.mjs static
@@ -47,14 +61,7 @@ jobs:
   macos:
     name: macOS
     needs: [fast_checks]
-    if: >-
-      github.event_name == 'push' ||
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' &&
-        (needs.fast_checks.outputs.macos == 'true' ||
-          (github.event.pull_request.head.repo.full_name == github.repository &&
-            github.head_ref == 'auto-release' &&
-            github.base_ref == 'main')))
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (needs.fast_checks.outputs.macos == 'true' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'auto-release' && github.base_ref == 'main')))
     runs-on: macos-26
     env:
       PINGLIDE_CORE_CACHE: /Users/runner/Library/Caches/pin-glide-dev-cache/receiver-core
@@ -84,18 +91,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/core/sync.mjs
 
-      - name: Run source quality gate
-        run: node scripts/quality/check.mjs source
-
-      - name: Run boundary quality gate
-        run: node scripts/quality/check.mjs boundaries
-
-      - name: Run project quality gate
-        run: node scripts/quality/check.mjs project
+      - name: Run Swift, boundary, and project quality gates
+        run: |
+          node scripts/quality/check.mjs source
+          node scripts/quality/check.mjs boundaries
+          node scripts/quality/check.mjs project
 
       - name: Run test quality gate
         # check.mjs test passes CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO to xcodebuild.
         run: node scripts/quality/check.mjs test --result-bundle target/test.xcresult
+
+      - name: Build and verify unsigned Release DMG
+        if: github.event_name != 'pull_request' || needs.fast_checks.outputs.packaging == 'true' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'auto-release' && github.base_ref == 'main')
+        env:
+          PINGLIDE_SERVICE_URL: https://service.example.com
+        run: |
+          node packaging/macos/build.mjs --unsigned --output-dir target/packaging-output
+          node packaging/macos/verify-package.mjs --dmg target/packaging-output/Pin-Glide-arm64-unsigned.dmg --mode unsigned
 
       - name: Upload xcresult on failure
         if: failure()

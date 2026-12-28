@@ -1,0 +1,49 @@
+name: Release Proposal
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: auto-release-pr
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    name: Maintain Release Proposal PR
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Mint buddylabs-release-bot token
+        id: bot
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.APP_ID || secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.bot.outputs.token }}
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.18.0"
+
+      - name: Configure buddylabs-release-bot git identity
+        run: |
+          git config user.name "buddylabs-release-bot"
+          git config user.email "buddylabs-release-bot[bot]@users.noreply.github.com"
+
+      - name: Maintain single auto-release -> main Release Proposal
+        env:
+          GH_TOKEN: ${{ steps.bot.outputs.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/release/propose-release.mjs
+
+      - name: Check proposed version consistency
+        run: node scripts/release/propose-release.mjs --check-version
