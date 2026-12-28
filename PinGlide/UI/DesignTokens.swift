@@ -54,10 +54,6 @@ public enum PinGlideColor {
 
   public static let popupBackground = adaptive(
     light: 0xFBFDFC, dark: 0x222C2B, lightAlpha: 0.86, darkAlpha: 0.84)
-  public static let popupBorder = adaptive(
-    light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.72, darkAlpha: 0.19)
-  public static let popupOuterBorder = adaptive(
-    light: 0x103028, dark: 0x000000, lightAlpha: 0.12, darkAlpha: 0.45)
   public static let popupCloseBackground = adaptive(
     light: 0xF4F7F6, dark: 0x303B39, lightAlpha: 0.94, darkAlpha: 0.95)
   public static let popupCloseColor = adaptive(light: 0x465B55, dark: 0xCFE0DC)

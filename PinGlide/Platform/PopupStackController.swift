@@ -92,11 +92,6 @@ final class PopupStackController {
     let state = PopupCardState(received: sms)
     state.onCopyCode = { [weak self] in self?.handleCopyCode(order: order) }
     state.onDismiss = { [weak self] in self?.handleUserDismiss(order: order) }
-    let height = PopupCardHeightCalculator.height(
-      for: sms.original.body,
-      hasOtp: state.hasOtp,
-      availableHeight: PopupLayoutMetrics.availableHeight(for: target.effectiveWorkArea)
-    )
     entries.insert(
       Entry(
         order: order,
@@ -104,7 +99,7 @@ final class PopupStackController {
         displayEpoch: epoch,
         state: state,
         assignedDisplayID: target.displayID,
-        cardHeight: height,
+        cardHeight: 0,
         expiryToken: nil
       ),
       at: 0

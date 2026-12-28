@@ -181,18 +181,17 @@ public enum PopupCardHeightCalculator {
     return HeightLimits(cap: cap, chrome: chrome, bodyCap: bodyCap)
   }
 
-  public static func bodyViewportHeight(
-    for text: String, hasOtp: Bool, availableHeight: CGFloat
-  ) -> CGFloat {
+  static func heights(
+    for body: String, hasOtp: Bool, availableHeight: CGFloat
+  ) -> (body: CGFloat, card: CGFloat) {
     let limits = limits(hasOtp: hasOtp, availableHeight: availableHeight)
-    return min(bodyHeight(for: text), limits.bodyCap)
+    let bodyHeight = min(bodyHeight(for: body), limits.bodyCap)
+    return (bodyHeight, min(limits.cap, limits.chrome + bodyHeight))
   }
 
   public static func height(
     for body: String, hasOtp: Bool, availableHeight: CGFloat
   ) -> CGFloat {
-    let limits = limits(hasOtp: hasOtp, availableHeight: availableHeight)
-    let bodyHeight = min(bodyHeight(for: body), limits.bodyCap)
-    return min(limits.cap, limits.chrome + bodyHeight)
+    heights(for: body, hasOtp: hasOtp, availableHeight: availableHeight).card
   }
 }

@@ -29,10 +29,11 @@ final class PopupCardState {
     self.senderName = received.senderName
     self.otp = resolvedOtp
     self.isExtracting = false
-    self.bodyHeight = PopupCardHeightCalculator.bodyViewportHeight(
-      for: received.original.body,
-      hasOtp: resolvedOtp != nil,
-      availableHeight: PopupLayoutMetrics.maxCardHeight
-    )
+    self.bodyHeight =
+      PopupCardHeightCalculator.heights(
+        for: received.original.body,
+        hasOtp: resolvedOtp != nil,
+        availableHeight: PopupLayoutMetrics.maxCardHeight
+      ).body
   }
 }

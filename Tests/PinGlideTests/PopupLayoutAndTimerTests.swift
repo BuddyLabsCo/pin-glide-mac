@@ -113,8 +113,9 @@ struct PopupLayoutAndTimerTests {
       for: longBody, hasOtp: true, availableHeight: 822)
     #expect(longWithOtp == 248)
     #expect(
-      PopupCardHeightCalculator.bodyViewportHeight(
-        for: longBody, hasOtp: true, availableHeight: 822)
+      PopupCardHeightCalculator.heights(
+        for: longBody, hasOtp: true, availableHeight: 822
+      ).body
         == PopupLayoutMetrics.maxBodyHeight)
     #expect(
       PopupCardHeightCalculator.height(

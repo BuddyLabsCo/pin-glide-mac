@@ -34,7 +34,7 @@ final class PopupPanel: NSPanel {
 
 final class PopupHostingView<Content: View>: NSHostingView<Content> {
   var onHoverChanged: (@MainActor (Bool) -> Void)?
-  private var hoverTrackingArea: NSTrackingArea?
+  private var hoverTracker = PopupHoverTracker()
 
   private var cardRect: CGRect {
     let overhang = PopupLayoutMetrics.closeButtonOverhang
@@ -47,23 +47,25 @@ final class PopupHostingView<Content: View>: NSHostingView<Content> {
     )
   }
 
+  private var closeButtonRect: CGRect {
+    let size = PopupLayoutMetrics.closeButtonSize
+    let originY: CGFloat = isFlipped ? 0 : max(0, bounds.height - size)
+    return CGRect(
+      x: 0,
+      y: originY,
+      width: min(size, bounds.width),
+      height: min(size, bounds.height)
+    )
+  }
+
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
     true
   }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
-    if let hoverTrackingArea {
-      removeTrackingArea(hoverTrackingArea)
-    }
-    let area = NSTrackingArea(
-      rect: cardRect,
-      options: [.mouseEnteredAndExited, .activeAlways],
-      owner: self,
-      userInfo: nil
-    )
-    addTrackingArea(area)
-    hoverTrackingArea = area
+    hoverTracker.updateTrackingAreas(
+      in: self, cardRect: cardRect, closeButtonRect: closeButtonRect)
   }
 
   override func mouseEntered(with event: NSEvent) {
@@ -87,9 +89,11 @@ final class PopupHostingView<Content: View>: NSHostingView<Content> {
 
   @discardableResult
   func dispatchHoverEvent(trackingArea: NSTrackingArea?, entered: Bool) -> Bool {
-    guard let hoverTrackingArea, trackingArea === hoverTrackingArea else { return false }
-    onHoverChanged?(entered)
-    return true
+    let result = hoverTracker.dispatch(trackingArea: trackingArea, entered: entered)
+    if let hovered = result.hovered {
+      onHoverChanged?(hovered)
+    }
+    return result.handled
   }
 }
 
@@ -180,9 +184,15 @@ final class AppKitPopupWindowHost: PopupWindowHosting {
     panel.orderFrontRegardless()
     hosting.wantsLayer = true
     if let layer = hosting.layer {
-      let scale = CABasicAnimation(keyPath: "transform.scale")
-      scale.fromValue = 0.98
-      scale.toValue = 1.0
+      let bounds =
+        layer.bounds.isEmpty
+        ? CGRect(origin: .zero, size: targetFrame.size)
+        : layer.bounds
+      let scale = CABasicAnimation(keyPath: "transform")
+      scale.fromValue = NSValue(
+        caTransform3D: Self.centeredScaleTransform(
+          bounds: bounds, anchorPoint: layer.anchorPoint, scale: 0.98))
+      scale.toValue = NSValue(caTransform3D: CATransform3DIdentity)
       scale.duration = PopupLayoutMetrics.enterDuration
       scale.timingFunction = Self.easeOutCurve
       layer.add(scale, forKey: "popupEnterScale")
@@ -197,6 +207,22 @@ final class AppKitPopupWindowHost: PopupWindowHosting {
         panel.invalidateShadow()
       }
     }
+  }
+
+  static func centeredScaleTransform(
+    bounds: CGRect, anchorPoint: CGPoint, scale: CGFloat
+  ) -> CATransform3D {
+    let anchor = CGPoint(
+      x: bounds.minX + anchorPoint.x * bounds.width,
+      y: bounds.minY + anchorPoint.y * bounds.height
+    )
+    let translation = CATransform3DMakeTranslation(
+      (1 - scale) * (bounds.midX - anchor.x),
+      (1 - scale) * (bounds.midY - anchor.y),
+      0
+    )
+    return CATransform3DConcat(
+      CATransform3DMakeScale(scale, scale, 1), translation)
   }
 
   func updateFrames(

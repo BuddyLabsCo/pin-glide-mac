@@ -79,29 +79,44 @@ struct PopupWindowHostAndClampTests {
     #expect(host.panels.isEmpty)
   }
 
-  @Test("PopupHostingView tracks hover on the visible card bounds and forwards foreign areas")
+  @Test("PopupHostingView dispatch keeps hover active across card and close-button areas")
   func trackingAreaDispatch() throws {
     let hosting = PopupHostingView(rootView: EmptyView())
     hosting.frame = CGRect(x: 0, y: 0, width: 383, height: 300)
     hosting.updateTrackingAreas()
     #expect(hosting.acceptsFirstMouse(for: nil))
-    let expectedCardRect = CGRect(
-      x: 7, y: hosting.isFlipped ? 7 : 0, width: 376, height: 293)
-    let hoverArea = try #require(
-      hosting.trackingAreas.first { area in
-        area.options.contains(.activeAlways) && area.options.contains(.mouseEnteredAndExited)
-          && area.rect == expectedCardRect
-      })
-    var hoverStates: [Bool] = []
-    hosting.onHoverChanged = { hoverStates.append($0) }
-    #expect(hosting.dispatchHoverEvent(trackingArea: hoverArea, entered: true))
-    #expect(hosting.dispatchHoverEvent(trackingArea: hoverArea, entered: false))
-    #expect(hoverStates == [true, false])
-    let foreignArea = NSTrackingArea(
-      rect: .zero, options: [.mouseEnteredAndExited, .activeAlways], owner: nil,
-      userInfo: nil)
-    #expect(!hosting.dispatchHoverEvent(trackingArea: foreignArea, entered: true))
+    func area(_ rect: CGRect) -> NSTrackingArea? {
+      hosting.trackingAreas.first {
+        $0.options.contains(.activeAlways) && $0.options.contains(.mouseEnteredAndExited)
+          && $0.rect == rect
+      }
+    }
+    let cardArea = try #require(
+      area(CGRect(x: 7, y: hosting.isFlipped ? 7 : 0, width: 376, height: 293)))
+    let closeArea = try #require(
+      area(
+        CGRect(
+          x: 0, y: hosting.isFlipped ? 0 : hosting.bounds.height - 22, width: 22, height: 22)))
+    var states: [Bool] = []
+    hosting.onHoverChanged = { states.append($0) }
+    func expectStep(_ area: NSTrackingArea, _ entered: Bool, _ expected: [Bool]) {
+      #expect(hosting.dispatchHoverEvent(trackingArea: area, entered: entered))
+      #expect(states == expected)
+    }
+    expectStep(closeArea, true, [])
+    expectStep(closeArea, false, [])
+    expectStep(cardArea, true, [true])
+    expectStep(closeArea, true, [true])
+    expectStep(cardArea, false, [true])
+    expectStep(closeArea, false, [true, false])
+    expectStep(cardArea, true, [true, false, true])
+    expectStep(closeArea, true, [true, false, true])
+    expectStep(closeArea, false, [true, false, true])
+    expectStep(cardArea, false, [true, false, true, false])
+    let foreign = NSTrackingArea(
+      rect: .zero, options: [.mouseEnteredAndExited, .activeAlways], owner: nil, userInfo: nil)
+    #expect(!hosting.dispatchHoverEvent(trackingArea: foreign, entered: true))
     #expect(!hosting.dispatchHoverEvent(trackingArea: nil, entered: true))
-    #expect(hoverStates == [true, false])
+    #expect(states == [true, false, true, false])
   }
 }

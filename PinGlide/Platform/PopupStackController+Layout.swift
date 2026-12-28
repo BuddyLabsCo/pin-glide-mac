@@ -127,13 +127,12 @@ extension PopupStackController {
       else { continue }
       let available = PopupLayoutMetrics.availableHeight(for: display.effectiveWorkArea)
       let state = entries[index].state
-      let bodyHeight = PopupCardHeightCalculator.bodyViewportHeight(
+      let heights = PopupCardHeightCalculator.heights(
         for: state.body, hasOtp: state.hasOtp, availableHeight: available)
-      if state.bodyHeight != bodyHeight {
-        state.bodyHeight = bodyHeight
+      if state.bodyHeight != heights.body {
+        state.bodyHeight = heights.body
       }
-      entries[index].cardHeight = PopupCardHeightCalculator.height(
-        for: state.body, hasOtp: state.hasOtp, availableHeight: available)
+      entries[index].cardHeight = heights.card
     }
   }
 }
