@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
@@ -10,12 +10,14 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { requireOptionValue } from "./options.mjs";
 
 export const DEFAULT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const DEFAULT_BIN_DIR = join(DEFAULT_ROOT, "target", "quality-tools", "bin");
@@ -219,6 +221,27 @@ function markerFilename(toolName) {
   return `.${toolName}.installed.json`;
 }
 
+function collectRelativeFiles(rootDir, prefix = "", results = []) {
+  for (const entry of readdirSync(rootDir, { withFileTypes: true })) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const fullPath = join(rootDir, entry.name);
+    if (entry.isDirectory()) {
+      collectRelativeFiles(fullPath, relative, results);
+    } else if (entry.isFile()) {
+      results.push({ relative, fullPath });
+    }
+  }
+  return results;
+}
+
+function hashShareTree(sourceShareDir) {
+  const files = {};
+  for (const { relative, fullPath } of collectRelativeFiles(sourceShareDir)) {
+    files[relative] = sha256Hex(readFileSync(fullPath));
+  }
+  return files;
+}
+
 function isToolAlreadyInstalled(binDir, target) {
   const executablePath = join(binDir, target.executable);
   const markerPath = join(binDir, markerFilename(target.toolName));
@@ -227,13 +250,32 @@ function isToolAlreadyInstalled(binDir, target) {
   }
   try {
     const marker = JSON.parse(readFileSync(markerPath, "utf8"));
-    return (
-      marker.tool === target.toolName &&
-      marker.version === target.version &&
-      marker.tag === target.tag &&
-      marker.target === target.key &&
-      marker.sha256 === target.sha256.toLowerCase()
-    );
+    if (
+      marker.tool !== target.toolName ||
+      marker.version !== target.version ||
+      marker.tag !== target.tag ||
+      marker.target !== target.key ||
+      marker.sha256 !== target.sha256.toLowerCase()
+    ) {
+      return false;
+    }
+    if (
+      typeof marker.executableSha256 !== "string" ||
+      sha256Hex(readFileSync(executablePath)) !== marker.executableSha256
+    ) {
+      return false;
+    }
+    if (!marker.shareFiles || typeof marker.shareFiles !== "object" || Array.isArray(marker.shareFiles)) {
+      return false;
+    }
+    const shareRoot = join(dirname(resolve(binDir)), "share");
+    for (const [relative, expectedDigest] of Object.entries(marker.shareFiles)) {
+      const fullPath = join(shareRoot, ...relative.split("/"));
+      if (!existsSync(fullPath) || sha256Hex(readFileSync(fullPath)) !== expectedDigest) {
+        return false;
+      }
+    }
+    return true;
   } catch {
     return false;
   }
@@ -254,12 +296,38 @@ export function appendGithubPath(githubPathFile, directory) {
   return true;
 }
 
+function replacePathFromStaging(stagePath, destinationPath) {
+  const suffix = `${process.pid}-${randomBytes(6).toString("hex")}`;
+  const backupPath = `${destinationPath}.backup-${suffix}`;
+  const hadExisting = existsSync(destinationPath);
+  if (hadExisting) renameSync(destinationPath, backupPath);
+  try {
+    renameSync(stagePath, destinationPath);
+  } catch (error) {
+    if (hadExisting && existsSync(backupPath)) renameSync(backupPath, destinationPath);
+    throw error;
+  }
+  if (hadExisting) rmSync(backupPath, { recursive: true, force: true });
+}
+
 function copyAdjacentShareFiles(extractedExecutablePath, binDir) {
-  const shareDir = join(dirname(dirname(extractedExecutablePath)), "share");
-  if (!existsSync(shareDir)) return false;
-  const destination = join(dirname(resolve(binDir)), "share");
-  cpSync(shareDir, destination, { recursive: true });
-  return true;
+  const sourceShare = join(dirname(dirname(extractedExecutablePath)), "share");
+  if (!existsSync(sourceShare)) return {};
+  const destinationShare = join(dirname(resolve(binDir)), "share");
+  mkdirSync(destinationShare, { recursive: true });
+  const suffix = `${process.pid}-${randomBytes(6).toString("hex")}`;
+  for (const entry of readdirSync(sourceShare, { withFileTypes: true })) {
+    const source = join(sourceShare, entry.name);
+    const destination = join(destinationShare, entry.name);
+    const staged = join(destinationShare, `.${entry.name}.tmp-${suffix}`);
+    try {
+      cpSync(source, staged, { recursive: true });
+      replacePathFromStaging(staged, destination);
+    } finally {
+      rmSync(staged, { recursive: true, force: true });
+    }
+  }
+  return { shareFiles: hashShareTree(sourceShare) };
 }
 
 export async function installTool({
@@ -312,27 +380,44 @@ export async function installTool({
     }
 
     mkdirSync(resolvedBinDir, { recursive: true });
-    copyAdjacentShareFiles(matches[0], resolvedBinDir);
-    copyFileSync(matches[0], executablePath);
-    if (platform !== "win32") {
-      chmodSync(executablePath, 0o755);
+    const { shareFiles = {} } = copyAdjacentShareFiles(matches[0], resolvedBinDir);
+    const executableSha256 = sha256Hex(readFileSync(matches[0]));
+    const suffix = `${process.pid}-${randomBytes(6).toString("hex")}`;
+    const stagedExecutable = join(resolvedBinDir, `.${target.executable}.tmp-${suffix}`);
+    try {
+      copyFileSync(matches[0], stagedExecutable);
+      if (platform !== "win32") {
+        chmodSync(stagedExecutable, 0o755);
+      }
+      replacePathFromStaging(stagedExecutable, executablePath);
+    } finally {
+      rmSync(stagedExecutable, { force: true });
     }
-    writeFileSync(
-      join(resolvedBinDir, markerFilename(toolName)),
-      `${JSON.stringify(
-        {
-          tool: toolName,
-          version: target.version,
-          tag: target.tag,
-          target: target.key,
-          asset: target.asset,
-          sha256: target.sha256.toLowerCase(),
-        },
-        null,
-        2,
-      )}\n`,
-      "utf8",
-    );
+    const markerPath = join(resolvedBinDir, markerFilename(toolName));
+    const stagedMarker = join(resolvedBinDir, `.${markerFilename(toolName)}.tmp-${suffix}`);
+    try {
+      writeFileSync(
+        stagedMarker,
+        `${JSON.stringify(
+          {
+            tool: toolName,
+            version: target.version,
+            tag: target.tag,
+            target: target.key,
+            asset: target.asset,
+            sha256: target.sha256.toLowerCase(),
+            executableSha256,
+            shareFiles,
+          },
+          null,
+          2,
+        )}\n`,
+        "utf8",
+      );
+      replacePathFromStaging(stagedMarker, markerPath);
+    } finally {
+      rmSync(stagedMarker, { force: true });
+    }
     appendGithubPath(githubPath, resolvedBinDir);
     return {
       tool: toolName,
@@ -383,14 +468,6 @@ export async function installTools({
     });
   }
   return results;
-}
-
-function requireOptionValue(argv, index, optionName) {
-  const value = argv[index + 1];
-  if (value === undefined || value.startsWith("-") || value === "") {
-    throw new Error(`Missing value for option ${optionName}`);
-  }
-  return value;
 }
 
 export function parseCliArgs(argv, env = process.env) {

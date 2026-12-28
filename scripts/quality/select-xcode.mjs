@@ -1,7 +1,9 @@
-import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DEFAULT_LOCKFILE, loadToolsLock } from "./install-tools.mjs";
+import { requireOptionValue } from "./options.mjs";
 
 export function parseXcodeVersion(plistText) {
   const match =
@@ -39,24 +41,67 @@ export function readXcodeVersion(appPath) {
   return null;
 }
 
-export function discoverXcodes({ applicationsDir = "/Applications" } = {}) {
-  if (!existsSync(applicationsDir)) return [];
+export function resolveSelectedDeveloperDir(developerDir) {
+  if (!developerDir) return null;
+  const resolved = resolve(developerDir);
+  const appPath = resolve(resolved, "..", "..");
+  if (!/^Xcode.*\.app$/i.test(basename(appPath))) return null;
+  const version = readXcodeVersion(appPath);
+  if (!version) return null;
+  return {
+    name: basename(appPath),
+    appPath,
+    developerDir: resolved,
+    version,
+  };
+}
+
+export function discoverXcodes({
+  applicationsDir = "/Applications",
+  selectedDeveloperDir = null,
+} = {}) {
   const xcodes = [];
-  for (const entry of readdirSync(applicationsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !/^Xcode.*\.app$/i.test(entry.name)) continue;
-    const appPath = join(applicationsDir, entry.name);
-    const version = readXcodeVersion(appPath);
-    if (!version) continue;
-    xcodes.push({
-      name: entry.name,
-      appPath,
-      developerDir: join(appPath, "Contents", "Developer"),
-      version,
-    });
+  const seen = new Set();
+  if (existsSync(applicationsDir)) {
+    for (const entry of readdirSync(applicationsDir, { withFileTypes: true })) {
+      if (!/^Xcode.*\.app$/i.test(entry.name)) continue;
+      const appPath = join(applicationsDir, entry.name);
+      let stat;
+      try {
+        stat = statSync(appPath);
+      } catch {
+        continue;
+      }
+      if (!stat.isDirectory()) continue;
+      const version = readXcodeVersion(appPath);
+      if (!version) continue;
+      seen.add(appPath);
+      xcodes.push({
+        name: entry.name,
+        appPath,
+        developerDir: join(appPath, "Contents", "Developer"),
+        version,
+      });
+    }
+  }
+  const selected = resolveSelectedDeveloperDir(selectedDeveloperDir);
+  if (selected && !seen.has(selected.appPath)) {
+    xcodes.push(selected);
   }
   return xcodes.sort(
     (left, right) => compareVersions(right.version, left.version) || left.name.localeCompare(right.name),
   );
+}
+
+function queryXcodeSelect(env = process.env) {
+  const result = spawnSync("xcode-select", ["-p"], {
+    encoding: "utf8",
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.error || result.status !== 0) return null;
+  const value = (result.stdout ?? "").trim();
+  return value || null;
 }
 
 export function selectXcode({
@@ -103,25 +148,20 @@ export function selectXcode({
   return { ...selected, strict, requiredMajor };
 }
 
-function requireOptionValue(argv, index, optionName) {
-  const value = argv[index + 1];
-  if (value === undefined || value.startsWith("-") || value === "") {
-    throw new Error(`Missing value for option ${optionName}`);
-  }
-  return value;
-}
-
 export function parseCliArgs(argv, env = process.env) {
   const parsed = {
     strict: env.CI === "true",
     applicationsDir: "/Applications",
     lockfilePath: DEFAULT_LOCKFILE,
     githubEnv: env.GITHUB_ENV || null,
+    useXcodeSelect: true,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--strict") {
       parsed.strict = true;
+    } else if (arg === "--no-xcode-select") {
+      parsed.useXcodeSelect = false;
     } else if (arg === "--applications-dir") {
       parsed.applicationsDir = resolve(requireOptionValue(argv, index, "--applications-dir"));
       index += 1;
@@ -141,7 +181,10 @@ export function parseCliArgs(argv, env = process.env) {
 function main(argv = process.argv.slice(2), env = process.env) {
   const args = parseCliArgs(argv, env);
   const lock = loadToolsLock(args.lockfilePath);
-  const candidates = discoverXcodes({ applicationsDir: args.applicationsDir });
+  const candidates = discoverXcodes({
+    applicationsDir: args.applicationsDir,
+    selectedDeveloperDir: args.useXcodeSelect ? queryXcodeSelect(env) : null,
+  });
   const selected = selectXcode({
     candidates,
     strict: args.strict || env.CI === "true",

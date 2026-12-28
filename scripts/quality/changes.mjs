@@ -2,6 +2,7 @@ import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { requireOptionValue } from "./options.mjs";
 
 export const DEFAULT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const CATEGORIES = ["macos"];
@@ -99,14 +100,6 @@ export function detectChanges({
   }
 }
 
-function requireOptionValue(argv, index, optionName) {
-  const value = argv[index + 1];
-  if (value === undefined || value.startsWith("-") || value === "") {
-    throw new Error(`Missing value for option ${optionName}`);
-  }
-  return value;
-}
-
 export function parseCliArgs(argv) {
   const parsed = {
     baseSha: null,
@@ -118,10 +111,10 @@ export function parseCliArgs(argv) {
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--base") {
-      parsed.baseSha = requireOptionValue(argv, index, "--base");
+      parsed.baseSha = requireOptionValue(argv, index, "--base", { allowEmpty: true });
       index += 1;
     } else if (arg === "--head") {
-      parsed.headSha = requireOptionValue(argv, index, "--head");
+      parsed.headSha = requireOptionValue(argv, index, "--head", { allowEmpty: true });
       index += 1;
     } else if (arg === "--root") {
       parsed.cwd = resolve(requireOptionValue(argv, index, "--root"));

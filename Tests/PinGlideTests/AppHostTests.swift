@@ -59,6 +59,10 @@ struct AppHostTests {
       try ServiceOrigin.normalized("https://service.example.com:8443")
         == "https://service.example.com:8443"
     )
+    #expect(
+      try ServiceOrigin.normalized("https://[::1]:8443")
+        == "https://[::1]:8443"
+    )
     for invalid in [
       "http://service.example.com",
       "http://127.0.0.1:8080",

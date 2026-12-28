@@ -56,6 +56,8 @@ jobs:
             github.head_ref == 'auto-release' &&
             github.base_ref == 'main')))
     runs-on: macos-26
+    env:
+      PINGLIDE_CORE_CACHE: /Users/runner/Library/Caches/pin-glide-dev-cache/receiver-core
     steps:
       - uses: actions/checkout@v5
 
@@ -71,7 +73,7 @@ jobs:
         with:
           path: |
             target/quality-tools
-            ~/Library/Caches/pin-glide-dev-cache/receiver-core
+            /Users/runner/Library/Caches/pin-glide-dev-cache/receiver-core
           key: macos-26-${{ hashFiles('scripts/quality/tools.lock.json', 'core.lock.json') }}
 
       - name: Install pinned quality tools
@@ -113,6 +115,8 @@ jobs:
         github.head_ref == 'auto-release' &&
         github.base_ref == 'main')
     runs-on: macos-15
+    env:
+      PINGLIDE_CORE_CACHE: /Users/runner/Library/Caches/pin-glide-dev-cache/receiver-core
     steps:
       - uses: actions/checkout@v5
 
@@ -128,7 +132,7 @@ jobs:
         with:
           path: |
             target/quality-tools
-            ~/Library/Caches/pin-glide-dev-cache/receiver-core
+            /Users/runner/Library/Caches/pin-glide-dev-cache/receiver-core
           key: macos-15-${{ hashFiles('scripts/quality/tools.lock.json', 'core.lock.json') }}
 
       - name: Install pinned quality tools

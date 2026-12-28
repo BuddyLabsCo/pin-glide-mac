@@ -168,6 +168,12 @@ test("installTool downloads, verifies SHA-256, copies executable and XcodeGen sh
     assert.ok(existsSync(join(binDir, "xcodegen")));
     assert.ok(existsSync(join(stage, "quality-tools", "share", "xcodegen", "SettingPresets", "base.yml")));
     assert.ok(existsSync(join(binDir, ".xcodegen.installed.json")));
+    const marker = JSON.parse(readFileSync(join(binDir, ".xcodegen.installed.json"), "utf8"));
+    assert.equal(marker.executableSha256, sha256Hex(readFileSync(join(binDir, "xcodegen"))));
+    assert.equal(
+      marker.shareFiles["xcodegen/SettingPresets/base.yml"],
+      sha256Hex(readFileSync(join(stage, "quality-tools", "share", "xcodegen", "SettingPresets", "base.yml"))),
+    );
     assert.match(readFileSync(githubPath, "utf8"), /quality-tools\/bin/);
 
     const second = await installTool({
@@ -184,6 +190,31 @@ test("installTool downloads, verifies SHA-256, copies executable and XcodeGen sh
     assert.equal(second.reused, true);
     assert.equal(fetchCount, 1);
     assert.equal(readFileSync(githubPath, "utf8").trim().split("\n").length, 1);
+
+    const staleShare = join(
+      stage,
+      "quality-tools",
+      "share",
+      "xcodegen",
+      "SettingPresets",
+      "stale.yml",
+    );
+    writeFileSync(staleShare, "stale\n");
+    writeFileSync(join(binDir, "xcodegen"), "tampered executable\n");
+    const repaired = await installTool({
+      toolName: "xcodegen",
+      lock: fixture,
+      platform: "darwin",
+      arch: "arm64",
+      binDir,
+      githubPath,
+      fetchImpl,
+      extract,
+    });
+    assert.equal(repaired.installed, true);
+    assert.equal(fetchCount, 2);
+    assert.equal(existsSync(staleShare), false);
+    assert.equal(readFileSync(join(binDir, "xcodegen"), "utf8"), "#!/bin/sh\necho xcodegen\n");
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }

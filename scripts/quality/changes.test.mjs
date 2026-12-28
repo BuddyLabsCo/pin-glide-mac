@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { classifyChanges, detectChanges, isMacOSPath, parseNulPaths } from "./changes.mjs";
 
@@ -131,11 +132,13 @@ test("CI workflow wires Fast Checks, path-routed macOS, macOS 15, and the CI gat
   assert.match(workflow, /node scripts\/quality\/check\.mjs boundaries/);
   assert.match(workflow, /node scripts\/quality\/check\.mjs project/);
   assert.match(workflow, /node scripts\/quality\/check\.mjs test/);
-  assert.match(workflow, /CODE_SIGN_IDENTITY/);
-  assert.match(workflow, /CODE_SIGN_IDENTITY/);
   assert.match(workflow, /upload-artifact/);
   assert.match(workflow, /\.xcresult/);
   assert.match(workflow, /pin-glide-dev-cache\/receiver-core/);
+  assert.match(
+    workflow,
+    /PINGLIDE_CORE_CACHE:\s*\/Users\/runner\/Library\/Caches\/pin-glide-dev-cache\/receiver-core/,
+  );
   assert.match(workflow, /quality-tools/);
   assert.doesNotMatch(workflow, /DerivedData/);
   assert.match(workflow, /needs\.fast_checks\.outputs\.macos == 'true'/);
@@ -143,4 +146,31 @@ test("CI workflow wires Fast Checks, path-routed macOS, macOS 15, and the CI gat
   assert.match(workflow, /github\.base_ref == 'main'/);
   assert.match(workflow, /if: always\(\)/);
   assert.match(workflow, /CI_JOBS_JSON:\s*\$\{\{\s*toJSON\(needs\)\s*\}\}/);
+});
+
+test("CLI --base and --head accept empty strings and fail open", () => {
+  const file = fileURLToPath(new URL("./changes.mjs", import.meta.url));
+  const directory = mkdtempSync(join(tmpdir(), "pin-glide-changes-cli-"));
+  try {
+    const githubOutput = join(directory, "github-output");
+    const result = spawnSync(
+      process.execPath,
+      [file, "--base", "", "--head", "HEAD", "--root", process.cwd(), "--github-output", githubOutput],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout.trim(), "macos=true");
+    assert.equal(readFileSync(githubOutput, "utf8").trim(), "macos=true");
+    assert.match(result.stderr, /failing open/);
+
+    const emptyHead = spawnSync(
+      process.execPath,
+      [file, "--base", "HEAD", "--head", "", "--root", process.cwd()],
+      { encoding: "utf8" },
+    );
+    assert.equal(emptyHead.status, 0, emptyHead.stderr);
+    assert.equal(emptyHead.stdout.trim(), "macos=true");
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });

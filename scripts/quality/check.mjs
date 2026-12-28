@@ -8,6 +8,7 @@ import {
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolveBinDir } from "./install-tools.mjs";
+import { requireOptionValue } from "./options.mjs";
 
 export const DEFAULT_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 export const HANDWRITTEN_SWIFT_DIRS = ["PinGlide", "Tests"];
@@ -94,7 +95,16 @@ export function stripSwiftComments(source) {
   let out = "";
   let index = 0;
   let blockDepth = 0;
-  let inString = false;
+  const blank = (ch) => (ch === "\n" ? "\n" : " ");
+
+  const rawStringStart = (position) => {
+    if (source[position] !== "#") return null;
+    let cursor = position;
+    while (source[cursor] === "#") cursor += 1;
+    if (source[cursor] !== '"') return null;
+    return { hashes: cursor - position, quoteIndex: cursor };
+  };
+
   while (index < source.length) {
     const ch = source[index];
     const next = source[index + 1];
@@ -108,20 +118,9 @@ export function stripSwiftComments(source) {
         out += "  ";
         index += 2;
       } else {
-        out += ch === "\n" ? "\n" : " ";
+        out += blank(ch);
         index += 1;
       }
-      continue;
-    }
-    if (inString) {
-      if (ch === "\\" && index + 1 < source.length) {
-        out += "  ";
-        index += 2;
-        continue;
-      }
-      if (ch === '"') inString = false;
-      out += ch === "\n" ? "\n" : ch;
-      index += 1;
       continue;
     }
     if (ch === "/" && next === "/") {
@@ -137,12 +136,50 @@ export function stripSwiftComments(source) {
       index += 2;
       continue;
     }
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      index += 1;
+
+    const raw = rawStringStart(index);
+    if (raw) {
+      const delimiter = "#".repeat(raw.hashes);
+      const quoteStart = raw.quoteIndex;
+      const multiline = source.slice(quoteStart, quoteStart + 3) === '"""';
+      const quoteLength = multiline ? 3 : 1;
+      const closing = `${multiline ? '"""' : '"'}${delimiter}`;
+      out += " ".repeat(quoteStart - index + quoteLength);
+      index = quoteStart + quoteLength;
+      while (index < source.length) {
+        if (source.startsWith(closing, index)) {
+          out += " ".repeat(closing.length);
+          index += closing.length;
+          break;
+        }
+        out += blank(source[index]);
+        index += 1;
+      }
       continue;
     }
+
+    if (ch === '"') {
+      const multiline = source.slice(index, index + 3) === '"""';
+      const closing = multiline ? '"""' : '"';
+      out += " ".repeat(closing.length);
+      index += closing.length;
+      while (index < source.length) {
+        if (source[index] === "\\" && index + 1 < source.length) {
+          out += blank(source[index]) + blank(source[index + 1]);
+          index += 2;
+          continue;
+        }
+        if (source.startsWith(closing, index)) {
+          out += " ".repeat(closing.length);
+          index += closing.length;
+          break;
+        }
+        out += blank(source[index]);
+        index += 1;
+      }
+      continue;
+    }
+
     out += ch;
     index += 1;
   }
@@ -155,7 +192,7 @@ export function findForbiddenFfiImports(source, fileLabel = "<memory>") {
   const lines = cleaned.split("\n");
   for (let index = 0; index < lines.length; index += 1) {
     const line = lines[index];
-    if (/(?:^|\s)import\s+(?:(?:typealias|struct|class|enum|protocol|func|var|let)\s+)?ReceiverCoreFFI(?:\.|\b)/.test(line)) {
+    if (/(?:^|[^A-Za-z0-9_])import\s+(?:(?:typealias|struct|class|enum|protocol|func|var|let)\s+)?ReceiverCoreFFI(?:\.|\b)/.test(line)) {
       violations.push(`${fileLabel}:${index + 1}: import ReceiverCoreFFI is only allowed in PinGlide/Core/ and Tests/PinGlideFFISmokeTests/`);
     }
   }
@@ -189,13 +226,36 @@ function normalizePackagePath(rawPath) {
     .replace(/\/$/, "");
 }
 
+function parseInlineYamlMapping(text) {
+  const fields = {};
+  const inner = text
+    .trim()
+    .replace(/^\{/, "")
+    .replace(/\}$/, "")
+    .trim();
+  if (!inner) return fields;
+  const regex = /(["']?)([A-Za-z0-9_.-]+)\1\s*:\s*("[^"]*"|'[^']*'|[^,}]+)/g;
+  let match;
+  while ((match = regex.exec(inner))) {
+    fields[match[2]] = match[3].trim();
+  }
+  return fields;
+}
+
+function parseYamlKeyValue(trimmed) {
+  const match = /^(["']?)([A-Za-z0-9_.-]+)\1\s*:\s*(.*)$/.exec(trimmed);
+  if (!match) return null;
+  return { key: match[2], value: match[3].trim() };
+}
+
 export function projectSwiftPMViolations(projectYmlText, fileLabel = "project.yml") {
   const violations = [];
   const lines = projectYmlText.replace(/\r\n/g, "\n").split("\n");
   let inPackages = false;
   let packagesIndent = 0;
-  const packages = new Map();
   let currentPackage = null;
+  let currentPackageIndent = 0;
+  const packages = new Map();
 
   for (const rawLine of lines) {
     const line = rawLine.replace(/\s+#.*$/, "");
@@ -203,33 +263,50 @@ export function projectSwiftPMViolations(projectYmlText, fileLabel = "project.ym
     if (!trimmed || trimmed.startsWith("#")) continue;
     const indent = line.length - line.trimStart().length;
 
-    if (inPackages && indent <= packagesIndent && !trimmed.startsWith("-")) {
+    if (inPackages && indent <= packagesIndent) {
       inPackages = false;
       currentPackage = null;
     }
     if (!inPackages && indent === 0 && /^packages:\s*$/.test(trimmed)) {
       inPackages = true;
       packagesIndent = indent;
+      currentPackage = null;
       continue;
     }
     if (inPackages) {
-      const entryMatch = /^([A-Za-z0-9_.-]+):\s*$/.exec(trimmed);
-      if (indent === packagesIndent + 2 && entryMatch) {
-        currentPackage = entryMatch[1];
-        packages.set(currentPackage, {});
+      if (!currentPackage || indent <= currentPackageIndent) {
+        const entry = parseYamlKeyValue(trimmed);
+        if (!entry) {
+          violations.push(`${fileLabel}: malformed package entry "${trimmed}"`);
+          continue;
+        }
+        currentPackage = entry.key;
+        currentPackageIndent = indent;
+        if (entry.value.startsWith("{")) {
+          packages.set(currentPackage, parseInlineYamlMapping(entry.value));
+        } else {
+          packages.set(currentPackage, entry.value ? { _inline: entry.value } : {});
+        }
         continue;
       }
-      const fieldMatch = /^([A-Za-z0-9_.-]+):\s*(.*)$/.exec(trimmed);
-      if (currentPackage && indent >= packagesIndent + 4 && fieldMatch) {
-        packages.get(currentPackage)[fieldMatch[1]] = fieldMatch[2].trim();
+      const field = parseYamlKeyValue(trimmed);
+      if (!field) {
+        packages.get(currentPackage)._malformed = trimmed;
+      } else {
+        packages.get(currentPackage)[field.key] = field.value;
       }
       continue;
     }
-    const packageDependencyMatch = /^(?:-\s*)?package:\s*([A-Za-z0-9_.-]+)\s*$/.exec(trimmed);
-    if (packageDependencyMatch && packageDependencyMatch[1] !== APPROVED_SWIFT_PACKAGE.name) {
-      violations.push(
-        `${fileLabel}: dependency references unapproved SwiftPM package "${packageDependencyMatch[1]}" (only local ${APPROVED_SWIFT_PACKAGE.name} from ${APPROVED_SWIFT_PACKAGE.path} is allowed)`,
-      );
+
+    const dependencyRegex = /\bpackage:\s*(?:["']([^"']+)["']|([A-Za-z0-9_.-]+))/g;
+    let match;
+    while ((match = dependencyRegex.exec(trimmed))) {
+      const name = match[1] ?? match[2];
+      if (name !== APPROVED_SWIFT_PACKAGE.name) {
+        violations.push(
+          `${fileLabel}: dependency references unapproved SwiftPM package "${name}" (only local ${APPROVED_SWIFT_PACKAGE.name} from ${APPROVED_SWIFT_PACKAGE.path} is allowed)`,
+        );
+      }
     }
   }
 
@@ -246,10 +323,10 @@ export function projectSwiftPMViolations(projectYmlText, fileLabel = "project.ym
       );
       continue;
     }
-    for (const remoteField of ["url", "git", "from", "version", "exact", "branch", "revision", "majorVersion"]) {
-      if (Object.hasOwn(fields, remoteField)) {
+    for (const fieldName of Object.keys(fields)) {
+      if (fieldName !== "path") {
         violations.push(
-          `${fileLabel}: package "${name}" must be the local ${APPROVED_SWIFT_PACKAGE.path} package, not a remote "${remoteField}" package`,
+          `${fileLabel}: package "${name}" must declare only "path: ${APPROVED_SWIFT_PACKAGE.path}" (found unsupported field "${fieldName}")`,
         );
       }
     }
@@ -353,18 +430,14 @@ export function runBoundariesCheck({
   nodePath = process.execPath,
 } = {}) {
   run(nodePath, ["scripts/core/sync.mjs", "--check"], { cwd: rootDir });
-  const lineResult = swiftLineViolations({ rootDir });
   const importResult = ffiImportViolations({ rootDir });
   const projectPath = join(rootDir, "project.yml");
   const projectViolations = existsSync(projectPath)
     ? projectSwiftPMViolations(readFileSync(projectPath, "utf8"))
     : ["project.yml: missing"];
-  enforce("Boundary checks failed", [
-    ...importResult.violations,
-    ...projectViolations,
-  ]);
+  enforce("Boundary checks failed", [...importResult.violations, ...projectViolations]);
   return {
-    checkedSwiftFiles: lineResult.checkedCount,
+    checkedSwiftFiles: collectSwiftFiles(rootDir).length,
     checkedImportFiles: importResult.checkedCount,
   };
 }
@@ -419,6 +492,11 @@ export function validateBuildSettings(settings, { configuration }) {
     if ((settings.PROVISIONING_PROFILE_SPECIFIER ?? "").trim() !== "") {
       violations.push("Release must not declare PROVISIONING_PROFILE_SPECIFIER");
     }
+    if (settings.CODE_SIGN_INJECT_BASE_ENTITLEMENTS !== "NO") {
+      violations.push(
+        `CODE_SIGN_INJECT_BASE_ENTITLEMENTS must be NO for Release (found ${JSON.stringify(settings.CODE_SIGN_INJECT_BASE_ENTITLEMENTS ?? "")})`,
+      );
+    }
   }
   return violations;
 }
@@ -443,7 +521,7 @@ export function runProjectCheck({
       [
         "-project",
         "PinGlide.xcodeproj",
-        "-scheme",
+        "-target",
         "PinGlide",
         "-configuration",
         configuration,
@@ -497,7 +575,7 @@ export function runXcodeTest({
   }
   run(xcodegenPath, ["generate", "--spec", "project.yml"], { cwd: rootDir });
   if (resultBundle) {
-    rmSync(join(rootDir, resultBundle), { recursive: true, force: true });
+    rmSync(resolve(rootDir, resultBundle), { recursive: true, force: true });
   }
   const args = [
     "test",
@@ -564,14 +642,6 @@ export function runQualityCheck(
   throw new Error(
     `Unknown quality check: ${mode}. Usage: node scripts/quality/check.mjs <source|static|boundaries|project|test|all>`,
   );
-}
-
-function requireOptionValue(argv, index, optionName) {
-  const value = argv[index + 1];
-  if (value === undefined || value.startsWith("-") || value === "") {
-    throw new Error(`Missing value for option ${optionName}`);
-  }
-  return value;
 }
 
 export function parseCliArgs(argv, env = process.env) {

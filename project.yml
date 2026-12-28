@@ -45,7 +45,7 @@ targets:
       - name: Validate PinGlideServiceURL
         basedOnDependencyAnalysis: false
         script: |
-          /bin/sh "${SRCROOT}/scripts/quality/validate-service-url.sh"
+          PINGLIDE_INFO_PLIST="${SRCROOT}/PinGlide/Resources/Info.plist" /bin/sh "${SRCROOT}/scripts/quality/validate-service-url.sh"
 
   PinGlideTests:
     type: bundle.unit-test

@@ -274,6 +274,32 @@ function validateSwiftBindingsAsset(asset, sourceName, fieldPrefix) {
   }
 }
 
+function validateReleaseMetadata(metadata, sourceName) {
+  assertNonEmptyString(metadata.tag, sourceName, "tag");
+  assertValidReleaseTag(metadata.tag);
+  if (typeof metadata.version !== "string" || !SEMVER_RE.test(metadata.version)) {
+    throw new Error(`Invalid ${sourceName}: version must be X.Y.Z.`);
+  }
+  if (metadata.tag !== `v${metadata.version}`) {
+    throw new Error(
+      `Invalid ${sourceName}: tag ${metadata.tag} does not match version ${metadata.version}.`,
+    );
+  }
+  if (typeof metadata.commit !== "string" || !SHA1_RE.test(metadata.commit)) {
+    throw new Error(`Invalid ${sourceName}: commit must be a 40-character lowercase hex SHA.`);
+  }
+  if (typeof metadata.uniffi_version !== "string" || !SEMVER_RE.test(metadata.uniffi_version)) {
+    throw new Error(`Invalid ${sourceName}: uniffi_version must be X.Y.Z.`);
+  }
+  validateServiceContract(metadata.service_contract, sourceName);
+  validateMacOSAsset(
+    metadata.assets?.macos_arm64_xcframework,
+    sourceName,
+    "assets.macos_arm64_xcframework",
+  );
+  validateSwiftBindingsAsset(metadata.assets?.swift_bindings, sourceName, "assets.swift_bindings");
+}
+
 export function validateLock(lock, sourceName = LOCKFILE_NAME) {
   if (!lock || typeof lock !== "object" || Array.isArray(lock)) {
     throw new Error(`Invalid ${sourceName}: root must be a JSON object.`);
@@ -284,34 +310,12 @@ export function validateLock(lock, sourceName = LOCKFILE_NAME) {
   if (typeof lock.repository !== "string" || !REPO_RE.test(lock.repository)) {
     throw new Error(`Invalid ${sourceName}: repository must match owner/name.`);
   }
-  assertNonEmptyString(lock.tag, sourceName, "tag");
-  assertValidReleaseTag(lock.tag);
-  if (typeof lock.version !== "string" || !SEMVER_RE.test(lock.version)) {
-    throw new Error(`Invalid ${sourceName}: version must be X.Y.Z.`);
-  }
-  if (lock.tag !== `v${lock.version}`) {
-    throw new Error(
-      `Invalid ${sourceName}: tag ${lock.tag} does not match version ${lock.version}.`,
-    );
-  }
-  if (typeof lock.commit !== "string" || !SHA1_RE.test(lock.commit)) {
-    throw new Error(`Invalid ${sourceName}: commit must be a 40-character lowercase hex SHA.`);
-  }
-  if (typeof lock.uniffi_version !== "string" || !SEMVER_RE.test(lock.uniffi_version)) {
-    throw new Error(`Invalid ${sourceName}: uniffi_version must be X.Y.Z.`);
-  }
-  validateServiceContract(lock.service_contract, sourceName);
+  validateReleaseMetadata(lock, sourceName);
   if (typeof lock.manifest_sha256 !== "string" || !SHA256_RE.test(lock.manifest_sha256)) {
     throw new Error(
       `Invalid ${sourceName}: manifest_sha256 must be a 64-character lowercase hex SHA-256.`,
     );
   }
-  validateMacOSAsset(
-    lock.assets?.macos_arm64_xcframework,
-    sourceName,
-    "assets.macos_arm64_xcframework",
-  );
-  validateSwiftBindingsAsset(lock.assets?.swift_bindings, sourceName, "assets.swift_bindings");
   return lock;
 }
 
@@ -672,7 +676,7 @@ function runTool(command, args, label) {
   return result.stdout ?? "";
 }
 
-function assertSafeArchiveEntries(entries, archiveLabel) {
+export function assertSafeArchiveEntries(entries, archiveLabel) {
   for (const rawEntry of entries) {
     const entry = rawEntry.replace(/^\.\/+/, "");
     if (!entry) continue;
@@ -687,7 +691,7 @@ function assertSafeArchiveEntries(entries, archiveLabel) {
   }
 }
 
-function defaultExtractXcframework({ archivePath, destinationDir }) {
+export function defaultExtractXcframework({ archivePath, destinationDir }) {
   const entries = runTool("unzip", ["-Z1", archivePath], "listing XCFramework archive").split("\n");
   assertSafeArchiveEntries(entries.filter(Boolean), basename(archivePath));
   runTool("unzip", ["-q", archivePath, "-d", destinationDir], "extracting XCFramework archive");
@@ -696,7 +700,7 @@ function defaultExtractXcframework({ archivePath, destinationDir }) {
   }
 }
 
-function defaultExtractSwiftBindings({ archivePath, destinationDir }) {
+export function defaultExtractSwiftBindings({ archivePath, destinationDir }) {
   const entries = runTool("tar", ["-tzf", archivePath], "listing Swift bindings archive").split("\n");
   assertSafeArchiveEntries(entries.filter(Boolean), basename(archivePath));
   const match = entries.find((entry) => entry.replace(/^\.\//, "") === SWIFT_BINDINGS_FILENAME);
@@ -713,7 +717,7 @@ function defaultExtractSwiftBindings({ archivePath, destinationDir }) {
   }
 }
 
-function replaceDirectoryAtomically(
+export function replaceDirectoryAtomically(
   stageDir,
   targetDir,
   { renameFn = renameSync, removeFn = removePath, warn = console.warn, onSwapped = null } = {},
@@ -811,33 +815,7 @@ export function parseReleaseManifest(manifestBytes, expectedTag) {
       `${RELEASE_MANIFEST_NAME} tag mismatch: expected ${JSON.stringify(expectedTag)}, got ${JSON.stringify(manifest.tag)}.`,
     );
   }
-  if (typeof manifest.version !== "string" || !SEMVER_RE.test(manifest.version)) {
-    throw new Error(`Invalid ${RELEASE_MANIFEST_NAME}: version must be X.Y.Z.`);
-  }
-  if (manifest.tag !== `v${manifest.version}`) {
-    throw new Error(
-      `${RELEASE_MANIFEST_NAME} version mismatch: tag ${manifest.tag} does not match version ${manifest.version}.`,
-    );
-  }
-  if (typeof manifest.commit !== "string" || !SHA1_RE.test(manifest.commit)) {
-    throw new Error(
-      `Invalid ${RELEASE_MANIFEST_NAME}: commit must be a 40-character lowercase hex SHA.`,
-    );
-  }
-  if (typeof manifest.uniffi_version !== "string" || !SEMVER_RE.test(manifest.uniffi_version)) {
-    throw new Error(`Invalid ${RELEASE_MANIFEST_NAME}: uniffi_version must be X.Y.Z.`);
-  }
-  validateServiceContract(manifest.service_contract, RELEASE_MANIFEST_NAME);
-  validateMacOSAsset(
-    manifest.assets?.macos_arm64_xcframework,
-    RELEASE_MANIFEST_NAME,
-    "assets.macos_arm64_xcframework",
-  );
-  validateSwiftBindingsAsset(
-    manifest.assets?.swift_bindings,
-    RELEASE_MANIFEST_NAME,
-    "assets.swift_bindings",
-  );
+  validateReleaseMetadata(manifest, RELEASE_MANIFEST_NAME);
   return { manifest, manifestSha256 };
 }
 
@@ -1186,7 +1164,7 @@ export async function syncCore({
   const lock = loadLockfile(rootDir);
   const coreDir = join(rootDir, CORE_DIR_NAME);
 
-  if (!verifyAttestation && isHydratedCoreUpToDate(coreDir, lock)) {
+  if (!verifyAttestation && !noCache && isHydratedCoreUpToDate(coreDir, lock)) {
     log(`Core ${lock.tag} (${lock.commit.slice(0, 12)}) is already hydrated in ${CORE_DIR_NAME}/.`);
     return {
       status: "up-to-date",

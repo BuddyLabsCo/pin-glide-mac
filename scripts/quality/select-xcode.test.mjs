@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -45,17 +45,29 @@ test("parseXcodeVersion reads CFBundleShortVersionString and majorVersion parses
   assert.equal(compareVersions("26.0", "26.0.0"), 0);
 });
 
-test("discoverXcodes scans only Xcode*.app bundles with a readable version", () => {
+test("discoverXcodes follows symlinks, scans Xcode*.app bundles, and includes xcode-select fallback", () => {
   const dir = mkdtempSync(join(tmpdir(), "pin-glide-xcodes-"));
   try {
     makeXcodeApp(dir, "Xcode.app", "27.3");
-    makeXcodeApp(dir, "Xcode_26.4.app", "26.4");
     makeXcodeApp(dir, "Xcode-beta.app", "26.5");
+    const realApp = makeXcodeApp(join(dir, "real"), "Xcode_26.4.app", "26.4");
+    symlinkSync(realApp.appPath, join(dir, "Xcode_26.4.app"), "dir");
     mkdirSync(join(dir, "Safari.app", "Contents"), { recursive: true });
     const found = discoverXcodes({ applicationsDir: dir });
     assert.deepEqual(
       found.map((entry) => `${entry.name}@${entry.version}`),
       ["Xcode.app@27.3", "Xcode-beta.app@26.5", "Xcode_26.4.app@26.4"],
+    );
+
+    const selectedDir = join(dir, "selected");
+    const selectedApp = makeXcodeApp(selectedDir, "Xcode.app", "26.1");
+    const fallback = discoverXcodes({
+      applicationsDir: join(dir, "empty"),
+      selectedDeveloperDir: join(selectedApp.appPath, "Contents", "Developer"),
+    });
+    assert.deepEqual(
+      fallback.map((entry) => `${entry.name}@${entry.version}`),
+      ["Xcode.app@26.1"],
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -120,7 +132,7 @@ test("CLI exports DEVELOPER_DIR to stdout and GITHUB_ENV respecting CI=true stri
     writeFileSync(githubEnv, "");
     const stdout = execFileSync(
       process.execPath,
-      [SELECT_SCRIPT, "--strict", "--applications-dir", apps, "--github-env", githubEnv],
+      [SELECT_SCRIPT, "--strict", "--no-xcode-select", "--applications-dir", apps, "--github-env", githubEnv],
       { encoding: "utf8", env: { ...process.env, CI: "" } },
     );
     assert.equal(stdout.trim(), `DEVELOPER_DIR=${x26.developerDir}`);
@@ -128,11 +140,41 @@ test("CLI exports DEVELOPER_DIR to stdout and GITHUB_ENV respecting CI=true stri
 
     const missing = spawnSync(
       process.execPath,
-      [SELECT_SCRIPT, "--applications-dir", join(dir, "missing")],
+      [SELECT_SCRIPT, "--no-xcode-select", "--applications-dir", join(dir, "missing")],
       { encoding: "utf8", env: { ...process.env, CI: "" } },
     );
     assert.notEqual(missing.status, 0);
     assert.match(missing.stderr, /No installed Xcode applications were found/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("CI=true enforces strict Xcode 26.x selection without requiring --strict", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pin-glide-xcode-ci-"));
+  try {
+    const apps = join(dir, "Applications");
+    mkdirSync(apps, { recursive: true });
+    const x262 = makeXcodeApp(apps, "Xcode_26.2.app", "26.2");
+    makeXcodeApp(apps, "Xcode.app", "27.3");
+    const selected = spawnSync(
+      process.execPath,
+      [SELECT_SCRIPT, "--no-xcode-select", "--applications-dir", apps],
+      { encoding: "utf8", env: { ...process.env, CI: "true" } },
+    );
+    assert.equal(selected.status, 0, selected.stderr);
+    assert.equal(selected.stdout.trim(), `DEVELOPER_DIR=${x262.developerDir}`);
+
+    const only27 = join(dir, "Only27");
+    mkdirSync(only27, { recursive: true });
+    makeXcodeApp(only27, "Xcode.app", "27.3");
+    const rejected = spawnSync(
+      process.execPath,
+      [SELECT_SCRIPT, "--no-xcode-select", "--applications-dir", only27],
+      { encoding: "utf8", env: { ...process.env, CI: "true" } },
+    );
+    assert.notEqual(rejected.status, 0);
+    assert.match(rejected.stderr, /Xcode 26\.x is required in strict\/CI mode/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

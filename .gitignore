@@ -1,4 +1,4 @@
-/.core/
+/.core
 *.xcodeproj/
 Config/Local.xcconfig
 target/

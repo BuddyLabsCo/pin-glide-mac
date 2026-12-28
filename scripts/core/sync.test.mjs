@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   existsSync,
   lstatSync,
@@ -6,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -13,14 +15,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  assertSafeArchiveEntries,
   checkCore,
   compareVersions,
+  defaultExtractSwiftBindings,
   linkLocalCore,
   loadLockfile,
   parseArgs,
   parseReleaseManifest,
   parseSha256Sums,
   renderDebugPackageSwift,
+  replaceDirectoryAtomically,
   resolveCacheDir,
   sha256Hex,
   syncCore,
@@ -396,7 +401,7 @@ test("default sync downloads verifies, hydrates .core, caches archives, and skip
   }
 });
 
-test("sync attaches GH_TOKEN bearer auth and --no-cache bypasses cache reads and writes", async () => {
+test("sync attaches GH_TOKEN bearer auth and --no-cache bypasses cache reads, writes, and idempotent skip", async () => {
   const xcframeworkArchive = makeArchive("xcframework");
   const swiftArchive = makeArchive("swift");
   const lock = makeLockFixture({ xcframeworkArchive, swiftArchive });
@@ -406,19 +411,55 @@ test("sync attaches GH_TOKEN bearer auth and --no-cache bypasses cache reads and
     [lock.assets.macos_arm64_xcframework.filename]: xcframeworkArchive.bytes,
     [lock.assets.swift_bindings.filename]: swiftArchive.bytes,
   };
-  const calls = [];
+  const extractors = makeFakeExtractors();
   try {
+    await syncCore({
+      rootDir: root,
+      env: makeEnv(cacheDir),
+      fetch: makeFetch(responses),
+      ...extractors,
+      log: () => {},
+      warn: () => {},
+    });
+    const cachedXcframeworkPath = join(
+      cacheDir,
+      xcframeworkArchive.sha256,
+      lock.assets.macos_arm64_xcframework.filename,
+    );
+    assert.ok(existsSync(cachedXcframeworkPath));
+    writeFileSync(cachedXcframeworkPath, "corrupted-cache");
+
+    const calls = [];
     const result = await syncCore({
       rootDir: root,
       noCache: true,
       env: { ...makeEnv(cacheDir), GH_TOKEN: "test-token" },
       fetch: makeFetch(responses, calls),
-      ...makeFakeExtractors(),
+      ...extractors,
       log: () => {},
       warn: () => {},
     });
     assert.equal(result.status, "hydrated");
+    assert.equal(result.source, "download/download");
+    assert.equal(calls.length, 2);
     assert.ok(calls.every((call) => call.headers.Authorization === "Bearer test-token"));
+    assert.equal(readFileSync(cachedXcframeworkPath, "utf8"), "corrupted-cache");
+    assert.equal(checkCore({ rootDir: root }).status, "ok");
+
+    rmSync(cacheDir, { recursive: true, force: true });
+    rmSync(join(root, ".core"), { recursive: true, force: true });
+    const freshCalls = [];
+    const fresh = await syncCore({
+      rootDir: root,
+      noCache: true,
+      env: { ...makeEnv(cacheDir), GH_TOKEN: "test-token" },
+      fetch: makeFetch(responses, freshCalls),
+      ...extractors,
+      log: () => {},
+      warn: () => {},
+    });
+    assert.equal(fresh.source, "download/download");
+    assert.equal(freshCalls.length, 2);
     assert.equal(existsSync(cacheDir), false);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -642,7 +683,8 @@ test("--update verifies target release, updates core.lock.json, and re-hydrates 
     assert.equal(state.tag, "v0.2.0");
     assert.equal(state.commit, "e".repeat(40));
     assert.equal(ghCalls.filter((args) => args[1] === "verify-asset").length, 2);
-    assert.equal(manifest.assets.macos_arm64_xcframework.macos_deployment_target, "14.0");
+    assert.equal(writtenLock.assets.macos_arm64_xcframework.macos_deployment_target, "14.0");
+    assert.equal(state.assets.macos_arm64_xcframework.macos_deployment_target, "14.0");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -753,9 +795,8 @@ test("--check rejects missing, drifted, or invalid hydrated packages", async () 
     [lock.assets.swift_bindings.filename]: makeArchive("swift").bytes,
   };
   const extractors = makeFakeExtractors();
-  try {
-    assert.throws(() => checkCore({ rootDir: root }), /\.core\/ is missing/);
-    await syncCore({
+  const rehydrate = () =>
+    syncCore({
       rootDir: root,
       env: makeEnv(join(root, "cache")),
       fetch: makeFetch(responses),
@@ -763,10 +804,114 @@ test("--check rejects missing, drifted, or invalid hydrated packages", async () 
       log: () => {},
       warn: () => {},
     });
+  try {
+    assert.throws(() => checkCore({ rootDir: root }), /\.core\/ is missing/);
+    await rehydrate();
     assert.equal(checkCore({ rootDir: root }).status, "ok");
 
     writeFileSync(join(root, ".core", "Package.swift"), "// drifted\n");
     assert.throws(() => checkCore({ rootDir: root }), /drifted from the canonical/);
+    await rehydrate();
+
+    const statePath = join(root, ".core", ".sync-state.json");
+    const validState = readFileSync(statePath, "utf8");
+    rmSync(statePath);
+    assert.throws(() => checkCore({ rootDir: root }), /is missing or not a regular file/);
+    await rehydrate();
+    writeFileSync(statePath, "{bad json");
+    assert.throws(() => checkCore({ rootDir: root }), /unreadable or invalid JSON/);
+    await rehydrate();
+    const driftedState = JSON.parse(validState);
+    driftedState.tag = "v9.9.9";
+    writeFileSync(statePath, `${JSON.stringify(driftedState, null, 2)}\n`);
+    assert.throws(() => checkCore({ rootDir: root }), /does not match core\.lock\.json/);
+    await rehydrate();
+
+    rmSync(join(root, ".core", "ReceiverCoreFFI.xcframework", "Info.plist"));
+    assert.throws(() => checkCore({ rootDir: root }), /missing Info\.plist/);
+    await rehydrate();
+    rmSync(
+      join(root, ".core", "ReceiverCoreFFI.xcframework", "macos-arm64", "libreceiver_core_ffi.a"),
+    );
+    assert.throws(() => checkCore({ rootDir: root }), /missing macos-arm64\/libreceiver_core_ffi\.a/);
+    await rehydrate();
+    writeFileSync(join(root, ".core", "Sources", "ReceiverCoreFFI", "ReceiverCoreFFI.swift"), "");
+    assert.throws(() => checkCore({ rootDir: root }), /is empty or not a regular file/);
+    await rehydrate();
+
+    const unsupportedLock = {
+      ...lock,
+      assets: {
+        ...lock.assets,
+        macos_arm64_xcframework: {
+          ...lock.assets.macos_arm64_xcframework,
+          macos_deployment_target: "14.1",
+        },
+      },
+    };
+    writeFileSync(join(root, "core.lock.json"), `${JSON.stringify(unsupportedLock, null, 2)}\n`);
+    assert.throws(
+      () => checkCore({ rootDir: root }),
+      /exceeds the maximum supported macOS deployment target 14\.0/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("archive safety checks reject traversal, real tar extraction works, and atomic swap rolls back", () => {
+  const root = mkdtempSync(join(tmpdir(), "pin-glide-extract-"));
+  try {
+    assert.doesNotThrow(() =>
+      assertSafeArchiveEntries(
+        ["ReceiverCoreFFI.xcframework/Info.plist", "./ReceiverCoreFFI.swift"],
+        "fixture.zip",
+      ),
+    );
+    for (const unsafe of ["../evil", "/etc/passwd", "C:\\evil", "a/../../b"]) {
+      assert.throws(() => assertSafeArchiveEntries([unsafe], "fixture.zip"), /unsafe path/, unsafe);
+    }
+
+    const sourceDir = join(root, "swift-source");
+    mkdirSync(sourceDir);
+    writeFileSync(join(sourceDir, "ReceiverCoreFFI.swift"), "public enum Fixture {}\n");
+    const archivePath = join(root, "receiver-core-swift.tar.gz");
+    const tarResult = spawnSync(
+      "tar",
+      ["-czf", archivePath, "-C", sourceDir, "ReceiverCoreFFI.swift"],
+      { encoding: "utf8" },
+    );
+    assert.equal(tarResult.status, 0, tarResult.stderr);
+    const destinationDir = join(root, "swift-output");
+    mkdirSync(destinationDir);
+    defaultExtractSwiftBindings({ archivePath, destinationDir });
+    assert.equal(
+      readFileSync(join(destinationDir, "ReceiverCoreFFI.swift"), "utf8"),
+      "public enum Fixture {}\n",
+    );
+
+    const targetDir = join(root, "target");
+    const stageDir = join(root, "stage");
+    mkdirSync(targetDir);
+    mkdirSync(stageDir);
+    writeFileSync(join(targetDir, "marker"), "old");
+    writeFileSync(join(stageDir, "marker"), "new");
+    assert.throws(
+      () =>
+        replaceDirectoryAtomically(stageDir, targetDir, {
+          renameFn: (source, destination) => {
+            if (source === stageDir && destination === targetDir) {
+              throw new Error("simulated swap failure");
+            }
+            renameSync(source, destination);
+          },
+          removeFn: () => {},
+          warn: () => {},
+        }),
+      /simulated swap failure/,
+    );
+    assert.equal(readFileSync(join(targetDir, "marker"), "utf8"), "old");
+    assert.equal(readFileSync(join(stageDir, "marker"), "utf8"), "new");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

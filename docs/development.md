@@ -7,7 +7,7 @@ Pin Glide for macOS targets Apple Silicon (`arm64`) with `MACOSX_DEPLOYMENT_TARG
 - Apple Silicon Mac with macOS 15.6+ (or macOS 27+ with Xcode 27.x).
 - Xcode 26.x or newer, with the macOS platform installed. Xcode 26.x is required in CI (`select-xcode.mjs --strict`); local development prefers 26.x and accepts newer Xcode versions with a notice.
 - Node.js 24 LTS (CI pins `24.18.0`).
-- An authenticated `gh` CLI (`gh auth login` or `GH_TOKEN`) for pinned tool installation and release attestation commands.
+- An authenticated `gh` CLI (`gh auth login` or `GH_TOKEN`) for release attestation commands (`--verify-attestation` / `--update`). Pinned tool installation downloads archives directly over HTTPS.
 - Optional: `rustup` and the `pin-glide-receiver-core` toolchain (`1.99.1`) plus `aarch64-apple-darwin` and `llvm-tools` only for local Swift-to-Rust co-debugging.
 
 ## First-time setup
@@ -130,7 +130,7 @@ node scripts/quality/check.mjs all
 
 ## Troubleshooting
 
-- **Xcode selection fails locally**: ensure Xcode 26 or newer is installed under `/Applications` or selected via `xcode-select`; Xcode 16.x is not supported.
+- **Xcode selection fails locally**: ensure Xcode 26 or newer is installed under `/Applications` or selected via `xcode-select -p`; Xcode 16.x is not supported.
 - **SwiftLint/XcodeGen missing**: run `node scripts/quality/install-tools.mjs`.
 - **`.core/` rejected by `--check`**: run `node scripts/core/sync.mjs` to restore the pinned release after `--local`.
 - **Ad-hoc Keychain prompts**: create and use the `Pin Glide Local Dev` certificate as described above, or rely on the one-prompt-per-binary ad-hoc behavior.
