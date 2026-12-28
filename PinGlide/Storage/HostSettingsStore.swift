@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 public enum HostSettingsFileState: Equatable, Sendable {
   case missing
@@ -32,6 +33,7 @@ public struct HostSettingsLoadResult: Equatable, Sendable {
 public enum HostSettingsStoreError: Error, Equatable, LocalizedError, Sendable {
   case readOnly(HostSettingsFileState)
   case invalidDuration(String)
+  case invalidPopupDisplay(Int32)
   case writeFailed(String)
 
   public var errorDescription: String? {
@@ -42,6 +44,8 @@ public enum HostSettingsStoreError: Error, Equatable, LocalizedError, Sendable {
       return "Settings file is unreadable; changes were not saved."
     case .invalidDuration:
       return "Enter a positive whole number of seconds."
+    case .invalidPopupDisplay:
+      return "Display number must be a positive integer."
     case .writeFailed(let message):
       return "Could not save settings: \(message)"
     }
@@ -53,11 +57,14 @@ private struct POSIXWriteError: Error {
 }
 
 /// Atomic versioned Host `settings.json` store with corrupt/unsupported-version protection.
-public final class HostSettingsStore: @unchecked Sendable {
+public final class HostSettingsStore: Sendable {
+  private struct State {
+    var cachedSettings = HostSettings()
+    var cachedState: HostSettingsFileState = .missing
+  }
+
   public let paths: StoragePaths
-  private let lock = NSLock()
-  private var cachedSettings = HostSettings()
-  private var cachedState: HostSettingsFileState = .missing
+  private let state = OSAllocatedUnfairLock(initialState: State())
 
   public init(paths: StoragePaths) {
     self.paths = paths
@@ -68,42 +75,52 @@ public final class HostSettingsStore: @unchecked Sendable {
   }
 
   public var currentSettings: HostSettings {
-    lock.withLock { cachedSettings }
+    state.withLock { $0.cachedSettings }
   }
 
   public var fileState: HostSettingsFileState {
-    lock.withLock { cachedState }
+    state.withLock { $0.cachedState }
   }
 
   @discardableResult
   public func load() -> HostSettingsLoadResult {
-    lock.withLock {
+    state.withLock { state in
       let result = readFromDisk()
-      cachedSettings = result.settings
-      cachedState = result.state
+      state.cachedSettings = result.settings
+      state.cachedState = result.state
       return result
     }
   }
 
   public func save(_ settings: HostSettings) throws {
-    try lock.withLock {
-      guard HostSettings.isValidPopupDuration(settings.popupDurationSeconds) else {
-        throw HostSettingsStoreError.invalidDuration(settings.popupDurationSeconds)
-      }
+    guard HostSettings.isValidPopupDuration(settings.popupDurationSeconds) else {
+      throw HostSettingsStoreError.invalidDuration(settings.popupDurationSeconds)
+    }
+    if let display = settings.popupDisplay, display <= 0 {
+      throw HostSettingsStoreError.invalidPopupDisplay(display)
+    }
+    let normalized = HostSettings(
+      language: settings.language,
+      launchAtLoginInitialized: settings.launchAtLoginInitialized,
+      popupDurationSeconds: settings.popupDurationSeconds,
+      popupDisplay: settings.popupDisplay,
+      shortcut: settings.shortcut
+    )
+    try state.withLock { state in
       let current = readFromDisk()
       guard current.isWritable else {
-        cachedSettings = HostSettings()
-        cachedState = current.state
+        state.cachedSettings = HostSettings()
+        state.cachedState = current.state
         throw HostSettingsStoreError.readOnly(current.state)
       }
-      let data = HostSettingsJSON.encode(settings)
+      let data = HostSettingsJSON.encode(normalized)
       do {
         try writeAtomically(data)
       } catch {
         throw HostSettingsStoreError.writeFailed(String(describing: error))
       }
-      cachedSettings = settings
-      cachedState = .valid
+      state.cachedSettings = normalized
+      state.cachedState = .valid
     }
   }
 

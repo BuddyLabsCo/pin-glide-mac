@@ -61,53 +61,41 @@ enum FFIMapping {
     Snapshot(delivery: deliveryStatus(value.delivery), pairing: pairingStatus(value.pairing))
   }
 
-  private static let simpleDeliveryStatus: [ReceiverCoreFFI.DeliveryStatus: DeliveryStatus] = [
-    .unregistered: .unregistered,
-    .connecting: .connecting,
-    .ready: .ready,
-    .disconnected: .disconnected,
-    .occupied: .occupied,
-    .heartbeat: .heartbeat,
-    .suspended: .suspended,
-    .credential: .credential,
-    .revoked: .revoked,
-  ]
-
-  private static let simpleFFIDeliveryStatus: [DeliveryStatus: ReceiverCoreFFI.DeliveryStatus] = [
-    .unregistered: .unregistered,
-    .connecting: .connecting,
-    .ready: .ready,
-    .disconnected: .disconnected,
-    .occupied: .occupied,
-    .heartbeat: .heartbeat,
-    .suspended: .suspended,
-    .credential: .credential,
-    .revoked: .revoked,
-  ]
-
+  // swiftlint:disable:next cyclomatic_complexity
   static func deliveryStatus(_ value: ReceiverCoreFFI.DeliveryStatus) -> DeliveryStatus {
-    if let mapped = simpleDeliveryStatus[value] {
-      return mapped
-    }
     switch value {
+    case .unregistered: return .unregistered
+    case .connecting: return .connecting
+    case .ready: return .ready
+    case .disconnected: return .disconnected
+    case .occupied: return .occupied
     case .protocol: return .protocol
+    case .heartbeat: return .heartbeat
+    case .suspended: return .suspended
+    case .credential: return .credential
     case .missingCredential: return .missingCredential
     case .registrationUnavailable: return .registrationUnavailable
+    case .revoked: return .revoked
     case .unconfigured: return .unconfigured
-    default: return .unregistered
     }
   }
 
+  // swiftlint:disable:next cyclomatic_complexity
   static func ffiDeliveryStatus(_ value: DeliveryStatus) -> ReceiverCoreFFI.DeliveryStatus {
-    if let mapped = simpleFFIDeliveryStatus[value] {
-      return mapped
-    }
     switch value {
+    case .unregistered: return .unregistered
+    case .connecting: return .connecting
+    case .ready: return .ready
+    case .disconnected: return .disconnected
+    case .occupied: return .occupied
     case .protocol: return .protocol
+    case .heartbeat: return .heartbeat
+    case .suspended: return .suspended
+    case .credential: return .credential
     case .missingCredential: return .missingCredential
     case .registrationUnavailable: return .registrationUnavailable
+    case .revoked: return .revoked
     case .unconfigured: return .unconfigured
-    default: return .unregistered
     }
   }
 

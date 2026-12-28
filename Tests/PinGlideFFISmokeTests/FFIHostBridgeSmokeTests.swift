@@ -1,10 +1,11 @@
 import Foundation
 import PinGlide
 import ReceiverCoreFFI
+import Security
 import Testing
 import os
 
-private final class SmokeKEKKeychain: PinGlide.KEKKeychain, @unchecked Sendable {
+private final class SmokeKEKKeychain: PinGlide.KEKKeychain {
   private struct State {
     var stored: [String: Data] = [:]
     var readFailure: OSStatus?
@@ -144,8 +145,15 @@ struct FFIHostBridgeSmokeTests {
 
     client.stop()
     client.stop()
+    #expect(client.eventHandler == nil)
     expectHostCoreError {
       try client.submit(command: .refresh)
+    } matching: { error in
+      if case .stopped = error { return true }
+      return false
+    }
+    expectHostCoreError {
+      _ = try client.startReceiver()
     } matching: { error in
       if case .stopped = error { return true }
       return false
@@ -161,6 +169,7 @@ struct FFIHostBridgeSmokeTests {
       secretProtector: PinGlide.KeychainSecretProtector(keychain: keychain, service: service),
       serviceOrigin: nil
     )
+    defer { client.stop() }
     #expect(client.snapshot().delivery == .unconfigured)
     #expect(
       client.settings()
@@ -176,7 +185,6 @@ struct FFIHostBridgeSmokeTests {
     let storedKey = try #require(
       keychain.value(service: service, account: PinGlide.KeychainSecretProtector.defaultAccount))
     #expect(storedKey.count == 32)
-    client.stop()
   }
 
   private func tamperProtectedKey(in settingsFile: URL) throws -> Data {
@@ -209,6 +217,7 @@ struct FFIHostBridgeSmokeTests {
       secretProtector: PinGlide.KeychainSecretProtector(keychain: keychain, service: service),
       serviceOrigin: nil
     )
+    defer { restarted.stop() }
     #expect(try restarted.revealCustomKey(baseUrl: baseUrl) == fixtureKey)
     restarted.stop()
   }
@@ -231,6 +240,7 @@ struct FFIHostBridgeSmokeTests {
         keychain: SmokeKEKKeychain(), service: service),
       serviceOrigin: nil
     )
+    defer { missing.stop() }
     expectHostCoreError {
       _ = try missing.revealCustomKey(baseUrl: baseUrl)
     } matching: { error in
@@ -245,6 +255,7 @@ struct FFIHostBridgeSmokeTests {
       secretProtector: PinGlide.KeychainSecretProtector(keychain: keychain, service: service),
       serviceOrigin: nil
     )
+    defer { tampered.stop() }
     expectHostCoreError {
       _ = try tampered.revealCustomKey(baseUrl: baseUrl)
     } matching: { error in
@@ -255,13 +266,14 @@ struct FFIHostBridgeSmokeTests {
 
     try originalSettings.write(to: settingsFile)
     let failingKeychain = SmokeKEKKeychain()
-    failingKeychain.setReadFailure(-25_300)
+    failingKeychain.setReadFailure(errSecInteractionNotAllowed)
     let failing = try PinGlide.LiveReceiverCoreClient(
       storageDirectory: directory,
       secretProtector: PinGlide.KeychainSecretProtector(
         keychain: failingKeychain, service: service),
       serviceOrigin: nil
     )
+    defer { failing.stop() }
     expectHostCoreError {
       _ = try failing.revealCustomKey(baseUrl: baseUrl)
     } matching: { error in
@@ -269,5 +281,25 @@ struct FFIHostBridgeSmokeTests {
       return false
     }
     failing.stop()
+  }
+
+  @Test("LiveReceiverCoreClient rejects non-HTTPS and non-origin service URLs")
+  func liveClientRejectsInvalidServiceOrigin() throws {
+    let directory = try smokeDirectory("pinglide-invalid-origin")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    for origin in ["http://service.example.com", "https://service.example.com/v2"] {
+      do {
+        _ = try PinGlide.LiveReceiverCoreClient(
+          storageDirectory: directory,
+          secretProtector: PinGlide.InMemorySecretProtector(),
+          serviceOrigin: origin
+        )
+        Issue.record("expected invalid origin for \(origin)")
+      } catch let error as PinGlide.CreateError {
+        #expect(error == .invalidOrigin)
+      } catch {
+        Issue.record("unexpected error \(error)")
+      }
+    }
   }
 }

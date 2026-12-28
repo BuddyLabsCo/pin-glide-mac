@@ -26,13 +26,21 @@ struct MainWindowShellTests {
     #expect(window.standardWindowButton(.zoomButton)?.isEnabled == false)
   }
 
-  @Test("MainRouteCoordinator routes fixed sizes and manages window shells")
+  @Test("MainRouteCoordinator shows, routes, and closes both window shells")
   func routeCoordinator() {
     let coordinator = MainRouteCoordinator()
+    var visibilityChanges = 0
+    coordinator.onWindowVisibilityChange = {
+      visibilityChanges += 1
+    }
     #expect(coordinator.route == .welcome)
     #expect(coordinator.mainWindowController.contentSize == CGSize(width: 432, height: 540))
     #expect(!coordinator.isMainVisible)
     #expect(!coordinator.isSettingsVisible)
+
+    coordinator.showMain()
+    #expect(coordinator.isMainVisible)
+    #expect(visibilityChanges == 1)
 
     coordinator.navigate(to: .devices)
     #expect(coordinator.route == .devices)
@@ -45,9 +53,21 @@ struct MainWindowShellTests {
     coordinator.navigate(to: .pairing)
     #expect(coordinator.route == .pairing)
 
-    coordinator.settingsWindowController.selectTab(.aiExtraction)
+    coordinator.showMain(route: .welcome)
+    #expect(coordinator.route == .welcome)
+    #expect(coordinator.mainWindowController.contentSize == CGSize(width: 432, height: 540))
+
+    coordinator.showSettings(tab: .general)
+    #expect(coordinator.isSettingsVisible)
+    #expect(coordinator.settingsWindowController.selectedTab == .general)
+    coordinator.showSettings(tab: .aiExtraction)
     #expect(coordinator.settingsWindowController.selectedTab == .aiExtraction)
+    coordinator.closeSettings()
+    #expect(!coordinator.isSettingsVisible)
+    coordinator.closeMain()
+    #expect(!coordinator.isMainVisible)
     #expect(coordinator.mainWindowController.window?.styleMask.contains(.resizable) == false)
     #expect(coordinator.settingsWindowController.window?.styleMask.contains(.resizable) == false)
+    #expect(visibilityChanges > 1)
   }
 }

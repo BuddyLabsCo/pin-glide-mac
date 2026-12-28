@@ -4,7 +4,7 @@ import os
 
 @testable import PinGlide
 
-final class FakeKEKKeychain: KEKKeychain, @unchecked Sendable {
+final class FakeKEKKeychain: KEKKeychain {
   private struct State {
     var stored: [String: Data] = [:]
     var readOverrides: [KeychainReadResult?] = []
@@ -78,7 +78,7 @@ final class FakeKEKKeychain: KEKKeychain, @unchecked Sendable {
   }
 }
 
-final class ManualMainQueueScheduler: MainQueueScheduling, @unchecked Sendable {
+final class ManualMainQueueScheduler: MainQueueScheduling {
   private let pending = OSAllocatedUnfairLock<[@Sendable () -> Void]>(initialState: [])
 
   var pendingCount: Int {

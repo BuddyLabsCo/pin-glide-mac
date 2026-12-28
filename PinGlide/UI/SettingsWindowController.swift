@@ -16,17 +16,23 @@ public final class SystemWindowTransitionScheduler: WindowTransitionScheduling {
   }
 
   public func setFrame(_ frame: NSRect, for window: NSWindow, display: Bool, animate: Bool) {
+    (window as? SettingsWindow)?.resizeAnimationDuration = transitionDuration
     window.setFrame(frame, display: display, animate: animate)
   }
 
   public func scheduleCompletion(
-    after delay: TimeInterval, _ work: @escaping @MainActor () -> Void
+    after _: TimeInterval, _ work: @escaping @MainActor () -> Void
   ) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay)) {
-      MainActor.assumeIsolated {
-        work()
-      }
-    }
+    // setFrame(display:animate:) blocks until AppKit finishes the animation.
+    work()
+  }
+}
+
+final class SettingsWindow: NSWindow {
+  var resizeAnimationDuration: TimeInterval = 0.26
+
+  override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval {
+    resizeAnimationDuration
   }
 }
 
@@ -93,7 +99,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
   public var onClose: (() -> Void)?
 
   let scrollView: SettingsScrollView
-  private let hostingView: NSHostingView<AnyView>
+  private let hostingController: NSHostingController<AnyView>
   private let contentBuilder: @MainActor (SettingsTab) -> AnyView
   private let scheduler: any WindowTransitionScheduling
   private let maximumWindowHeightProvider: @MainActor () -> CGFloat
@@ -146,10 +152,9 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     self.maximumWindowHeightProvider = maximumWindowHeightProvider
     self.contentBuilder = contentBuilder
 
-    let hosting = NSHostingView<AnyView>(
-      rootView: AnyView(EmptyView())
-    )
-    hosting.frame = NSRect(x: 0, y: 0, width: contentWidth, height: initialContentHeight ?? 280)
+    let hosting = NSHostingController(rootView: AnyView(EmptyView()))
+    hosting.view.frame = NSRect(
+      x: 0, y: 0, width: contentWidth, height: initialContentHeight ?? 280)
     let scroll = SettingsScrollView(
       frame: NSRect(x: 0, y: 0, width: contentWidth, height: initialContentHeight ?? 280))
     scroll.drawsBackground = false
@@ -157,12 +162,12 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     scroll.scrollerStyle = .overlay
     scroll.autohidesScrollers = false
     scroll.borderType = .noBorder
-    scroll.documentView = hosting
+    scroll.documentView = hosting.view
     scroll.verticalScrollElasticity = .none
     self.scrollView = scroll
-    self.hostingView = hosting
+    self.hostingController = hosting
 
-    let window = NSWindow(
+    let window = SettingsWindow(
       contentRect: NSRect(x: 0, y: 0, width: contentWidth, height: initialContentHeight ?? 280),
       styleMask: [.titled, .closable, .miniaturizable],
       backing: .buffered,
@@ -173,7 +178,6 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     window.isReleasedWhenClosed = false
     window.tabbingMode = .disallowed
     window.isRestorable = false
-    window.titleVisibility = .hidden
     window.standardWindowButton(.zoomButton)?.isEnabled = false
     window.delegate = self
     window.contentView = scroll
@@ -187,27 +191,19 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     window.toolbar = toolbar
     window.toolbarStyle = .preference
     toolbar.selectedItemIdentifier = tab.toolbarIdentifier
-    window.title = localization.localized(tab.localizedKey)
+    window.title = localization.localized("settings.title")
 
-    hostingView.rootView = makeRootView(for: tab)
-    localizationObserver = NotificationCenter.default.addObserver(
-      forName: LocalizationController.didChangeNotification,
-      object: localization,
-      queue: nil
-    ) { [weak self] _ in
-      if Thread.isMainThread {
-        MainActor.assumeIsolated {
-          self?.refreshLocalizedChrome()
-        }
-      } else {
-        Task { @MainActor [weak self] in
-          self?.refreshLocalizedChrome()
-        }
-      }
+    hostingController.rootView = makeRootView(for: tab)
+    localizationObserver = MainActorNotificationObserver.observe(
+      center: localization.notificationCenter,
+      name: LocalizationController.didChangeNotification,
+      object: localization
+    ) { [weak self] in
+      self?.refreshLocalizedChrome()
     }
 
     window.layoutIfNeeded()
-    let initial = initialContentHeight ?? measuredContentHeight(for: tab)
+    let initial = initialContentHeight ?? measuredContentHeight()
     setContentHeight(initial, animated: false)
     window.center()
   }
@@ -218,7 +214,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
 
   deinit {
     if let localizationObserver {
-      NotificationCenter.default.removeObserver(localizationObserver)
+      localization.notificationCenter.removeObserver(localizationObserver)
     }
   }
 
@@ -241,9 +237,9 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     selectedTab = tab
     window?.toolbar?.selectedItemIdentifier = tab.toolbarIdentifier
     refreshLocalizedChrome()
-    hostingView.rootView = makeRootView(for: tab)
+    hostingController.rootView = makeRootView(for: tab)
     refreshScrollingAfterLayout()
-    let measured = measuredContentHeight(for: tab)
+    let measured = measuredContentHeight()
     if measured > 0 {
       setContentHeight(measured)
     }
@@ -258,7 +254,7 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     let needsScrolling = desired > maximumContentHeight + 0.5
     desiredContentHeight = desired
     requiresScrolling = needsScrolling
-    hostingView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: desired)
+    hostingController.view.frame = NSRect(x: 0, y: 0, width: contentWidth, height: desired)
 
     let currentFrame = window.frame
     let targetFrame = NSRect(
@@ -323,9 +319,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     )
   }
 
-  private func measuredContentHeight(for tab: SettingsTab) -> CGFloat {
-    let controller = NSHostingController(rootView: makeRootView(for: tab))
-    let size = controller.sizeThatFits(
+  private func measuredContentHeight() -> CGFloat {
+    let size = hostingController.sizeThatFits(
       in: CGSize(width: contentWidth, height: .greatestFiniteMagnitude))
     return max(0, ceil(size.height))
   }

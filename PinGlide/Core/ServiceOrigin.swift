@@ -5,7 +5,11 @@ public enum ServiceOrigin {
   public static let infoPlistKey = "PinGlideServiceURL"
 
   public static func normalized(_ value: String) throws -> String {
-    try Service(origin: value).origin()
+    do {
+      return try Service(origin: value).origin()
+    } catch let error as ReceiverCoreFFI.CreateError {
+      throw CoreErrorMapping.map(error)
+    }
   }
 
   public static func isValid(_ value: String) -> Bool {
@@ -23,7 +27,7 @@ public enum ServiceOrigin {
     configuredOrigin(infoDictionary: bundle.infoDictionary)
   }
 
-  public static func makeService(origin: String?) throws -> Service? {
+  static func makeService(origin: String?) throws -> Service? {
     guard let origin, !origin.isEmpty else { return nil }
     do {
       return try Service(origin: origin)

@@ -218,6 +218,42 @@ struct KeychainSecretProtectorTests {
     #expect(try protector.unprotect(ciphertext: sealed) == Data("debug".utf8))
   }
 
+  @Test("concurrent protect, unprotect, and teardown calls are serialized safely")
+  func concurrentAccess() async throws {
+    let keychain = FakeKEKKeychain()
+    let protector = KeychainSecretProtector(
+      keychain: keychain, service: Self.service, account: Self.account)
+    let plaintexts = (0..<8).map { Data("payload-\($0)".utf8) }
+    let sealed: [Data] = try await withThrowingTaskGroup(of: Data.self) { group in
+      for plaintext in plaintexts {
+        group.addTask { try protector.protect(plaintext: plaintext) }
+      }
+      var results: [Data] = []
+      for try await value in group {
+        results.append(value)
+      }
+      return results
+    }
+    #expect(sealed.count == plaintexts.count)
+    #expect(keychain.writeCount == 1)
+    let recovered = try sealed.map { try protector.unprotect(ciphertext: $0) }
+    #expect(Set(recovered) == Set(plaintexts))
+
+    let stress = try protector.protect(plaintext: Data("stress".utf8))
+    await withTaskGroup(of: Void.self) { group in
+      for _ in 0..<8 {
+        group.addTask {
+          _ = try? protector.unprotect(ciphertext: stress)
+        }
+      }
+      group.addTask {
+        protector.teardown()
+      }
+      await group.waitForAll()
+    }
+    #expect(try protector.unprotect(ciphertext: stress) == Data("stress".utf8))
+  }
+
   private func expectInvalidData(_ body: () throws -> Void) {
     expectCoreError(body) { error in
       if case .invalidData = error { return true }

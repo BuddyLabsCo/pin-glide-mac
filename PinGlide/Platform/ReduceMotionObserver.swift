@@ -19,20 +19,12 @@ public final class ReduceMotionObserver {
     self.notificationCenter = notificationCenter
     self.provider = provider
     self.reduceMotion = provider()
-    observer = notificationCenter.addObserver(
-      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-      object: nil,
-      queue: nil
-    ) { [weak self] _ in
-      if Thread.isMainThread {
-        MainActor.assumeIsolated {
-          self?.refresh()
-        }
-      } else {
-        Task { @MainActor [weak self] in
-          self?.refresh()
-        }
-      }
+    observer = MainActorNotificationObserver.observe(
+      center: notificationCenter,
+      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+      object: nil
+    ) { [weak self] in
+      self?.refresh()
     }
   }
 

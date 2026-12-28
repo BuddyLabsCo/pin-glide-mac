@@ -159,6 +159,11 @@ struct HostSettingsStoreTests {
       "{\"version\": 1, \"shortcut\": {\"key_code\": -1, \"modifiers\": {}}}",
       "{\"version\": 1, \"shortcut\": {\"key_code\": 9, \"modifiers\": {\"command\": 1}}}",
       "{\"version\": 0}",
+      "{\"version\": 1, \"extra\": 1.}",
+      "{\"version\": 1, \"extra\": 1e}",
+      "{\"version\": 1, \"extra\": 1e+}",
+      "{\"version\": 1, \"extra\": " + String(repeating: "[", count: 80)
+        + String(repeating: "]", count: 80) + "}",
     ]
     for document in documents {
       let url = directory.appendingPathComponent("settings.json")
@@ -202,6 +207,29 @@ struct HostSettingsStoreTests {
     #expect(store.fileState == .corrupt)
   }
 
+  @Test("invalid popup display values are rejected and display 1 is normalized away")
+  func popupDisplayValidation() throws {
+    let (store, directory) = try makeStore()
+    defer { removeTemporaryDirectory(directory) }
+
+    for invalid: Int32 in [0, -1] {
+      #expect(throws: HostSettingsStoreError.invalidPopupDisplay(invalid)) {
+        try store.save(HostSettings(popupDisplay: invalid))
+      }
+    }
+    #expect(!FileManager.default.fileExists(atPath: store.paths.settingsFileURL.path))
+
+    var settings = HostSettings(popupDisplay: 5)
+    settings.popupDisplay = 1
+    try store.save(settings)
+    #expect(store.currentSettings.popupDisplay == nil)
+    let loaded = store.load()
+    #expect(loaded.state == .valid)
+    #expect(loaded.settings.popupDisplay == nil)
+    let json = try String(contentsOf: store.paths.settingsFileURL, encoding: .utf8)
+    #expect(!json.contains("popup_display"))
+  }
+
   @Test("saves replace existing files atomically without leaving temp files")
   func atomicReplacement() throws {
     let (store, directory) = try makeStore()
@@ -223,12 +251,13 @@ struct HostSettingsStoreTests {
     let (store, directory) = try makeStore()
     defer { removeTemporaryDirectory(directory) }
 
-    await withTaskGroup(of: Void.self) { group in
+    try await withThrowingTaskGroup(of: Void.self) { group in
       for index in 1...8 {
         group.addTask {
-          try? store.save(HostSettings(popupDurationSeconds: "\(index)"))
+          try store.save(HostSettings(popupDurationSeconds: "\(index)"))
         }
       }
+      try await group.waitForAll()
     }
     let result = store.load()
     #expect(result.state == .valid)

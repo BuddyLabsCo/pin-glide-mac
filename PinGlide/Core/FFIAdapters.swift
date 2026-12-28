@@ -1,7 +1,7 @@
 import Foundation
 import ReceiverCoreFFI
 
-final class SecretProtectorBridge: ReceiverCoreFFI.SecretProtector, @unchecked Sendable {
+final class SecretProtectorBridge: ReceiverCoreFFI.SecretProtector {
   private let protector: any SecretProtector
 
   init(_ protector: any SecretProtector) {
@@ -32,7 +32,7 @@ final class SecretProtectorBridge: ReceiverCoreFFI.SecretProtector, @unchecked S
 extension EventWaker: ReceiverCoreFFI.EventWaker {}
 extension SessionStateProvider: ReceiverCoreFFI.SessionStateProvider {}
 
-final class FFIConnectivityController: ConnectivityControlling, @unchecked Sendable {
+final class FFIConnectivityController: ConnectivityControlling {
   let source = ConnectivitySource()
 
   func setSuspended(_ suspended: Bool) {
@@ -44,7 +44,7 @@ final class FFIConnectivityController: ConnectivityControlling, @unchecked Senda
   }
 }
 
-final class LivePairingOperationHandle: PairingOperationHandle, @unchecked Sendable {
+final class LivePairingOperationHandle: PairingOperationHandle {
   let raw: ReceiverCoreFFI.PairingOperation
 
   init(raw: ReceiverCoreFFI.PairingOperation) {
@@ -80,7 +80,7 @@ final class LivePairingOperationHandle: PairingOperationHandle, @unchecked Senda
   }
 }
 
-final class LiveReceiverRegistrationHandle: ReceiverRegistrationHandle, @unchecked Sendable {
+final class LiveReceiverRegistrationHandle: ReceiverRegistrationHandle {
   private let raw: ReceiverCoreFFI.ReceiverRegistration
 
   init(raw: ReceiverCoreFFI.ReceiverRegistration) {
@@ -136,7 +136,7 @@ final class LiveReceiverRegistrationHandle: ReceiverRegistrationHandle, @uncheck
   }
 }
 
-final class LivePopupSourceHandle: PopupSourceHandle, @unchecked Sendable {
+final class LivePopupSourceHandle: PopupSourceHandle {
   private let raw: ReceiverCoreFFI.PopupSource
 
   init(raw: ReceiverCoreFFI.PopupSource) {
@@ -160,7 +160,7 @@ final class LivePopupSourceHandle: PopupSourceHandle, @unchecked Sendable {
   }
 }
 
-final class LiveLatestOtpHandle: LatestOtpHandle, @unchecked Sendable {
+final class LiveLatestOtpHandle: LatestOtpHandle {
   private let raw: ReceiverCoreFFI.LatestOtp
 
   init(raw: ReceiverCoreFFI.LatestOtp) {
@@ -180,7 +180,7 @@ final class LiveLatestOtpHandle: LatestOtpHandle, @unchecked Sendable {
   }
 }
 
-final class LivePopupUpdateHandle: PopupUpdateHandle, @unchecked Sendable {
+final class LivePopupUpdateHandle: PopupUpdateHandle {
   private let raw: ReceiverCoreFFI.PopupUpdate
 
   init(raw: ReceiverCoreFFI.PopupUpdate) {

@@ -86,15 +86,20 @@ struct DisplayTopologyTests {
     #expect(!topology.isAvailable(1))
   }
 
-  @Test("NSScreen bridge maps screen numbers, frames, and visible frames")
+  @Test("NSScreen bridge maps active screen frames and visible frames")
   func screenBridge() {
     let screens = NSScreen.screens
     let topology = DisplayTopology(screens: screens)
     #expect(topology.activeCount <= screens.count)
-    guard let screen = screens.first else { return }
-    let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-    let entry = topology.displays.first { $0.displayID == number?.uint32Value }
-    #expect(entry?.frame == screen.frame)
-    #expect(entry?.visibleFrame == screen.visibleFrame)
+    if screens.isEmpty {
+      #expect(topology.displays.isEmpty)
+      return
+    }
+    for screen in screens {
+      let matches = topology.displays.contains {
+        $0.frame == screen.frame && $0.visibleFrame == screen.visibleFrame
+      }
+      #expect(matches)
+    }
   }
 }

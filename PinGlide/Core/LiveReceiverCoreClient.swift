@@ -3,7 +3,7 @@ import ReceiverCoreFFI
 import os
 
 /// Production `ReceiverCoreClient` backed by the real `ReceiverCoreFFI` Core.
-public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendable {
+public final class LiveReceiverCoreClient: ReceiverCoreClient {
   private let bridge: LiveCoreBridge
   private let core: ReceiverCoreFFI.Core
   private let service: ReceiverCoreFFI.Service?
@@ -19,21 +19,23 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
 
   public var eventHandler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)? {
     get { bridge.eventHandler }
-    set { bridge.eventHandler = newValue }
+    set { bridge.setEventHandler(newValue) }
   }
 
   public init(
     storageDirectory: URL,
     secretProtector: any SecretProtector,
     sessionState: SessionStateProvider = SessionStateProvider(),
+    eventHandler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)? = nil,
     serviceOrigin: String? = ServiceOrigin.configuredOriginFromBundle(),
     scheduler: any MainQueueScheduling = DispatchMainQueueScheduler()
   ) throws {
     let service = try ServiceOrigin.makeService(origin: serviceOrigin)
     let connectivity = FFIConnectivityController()
     let bridge = LiveCoreBridge()
-    let waker = EventWaker(scheduler: scheduler) { [bridge] in
-      bridge.drain()
+    bridge.setEventHandler(eventHandler)
+    let waker = EventWaker(scheduler: scheduler) { [weak bridge] in
+      bridge?.drain()
     }
     bridge.attach(waker: waker)
     let settings = ReceiverCoreFFI.PairingSettings(
@@ -71,12 +73,14 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
   }
 
   public func submit(command: ReceiverCoreCommand) throws {
+    try ensureActive()
     try mapErrors {
       try core.submit(command: FFIMapping.command(command))
     }
   }
 
   public func startReceiver() throws -> ReceptionStart {
+    try ensureActive()
     let reception = try mapErrors {
       try core.startReceiver(service: service, settings: pairingSettings)
     }
@@ -87,6 +91,7 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
   }
 
   public func startPairing(start: PairingStart) throws -> any PairingOperationHandle {
+    try ensureActive()
     let operation = try mapErrors {
       try core.startPairing(
         service: service,
@@ -100,6 +105,7 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
   public func refreshPairing(
     previous: any PairingOperationHandle
   ) throws -> (any PairingOperationHandle)? {
+    try ensureActive()
     guard let previous = previous as? LivePairingOperationHandle else {
       throw CoreError.invalidInput(message: "pairing operation does not belong to this client")
     }
@@ -123,6 +129,7 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
   }
 
   public func popupUndisplayable(order: UInt64) throws {
+    try ensureActive()
     try mapErrors {
       try core.popupUndisplayable(order: order)
     }
@@ -133,12 +140,14 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
   }
 
   public func setExtractionEnabled(enabled: Bool) throws {
+    try ensureActive()
     try mapErrors {
       try core.setExtractionEnabled(enabled: enabled)
     }
   }
 
   public func setModelSource(source: ModelSource) throws {
+    try ensureActive()
     try mapErrors {
       try core.setModelSource(source: FFIMapping.ffiModelSource(source))
     }
@@ -147,6 +156,7 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
   public func saveCustomModel(
     baseUrl: String, modelName: String, effort: String, newKey: String?
   ) throws {
+    try ensureActive()
     try mapErrors {
       try core.saveCustomModel(
         baseUrl: baseUrl, modelName: modelName, effort: effort, newKey: newKey)
@@ -154,7 +164,8 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
   }
 
   public func revealCustomKey(baseUrl: String) throws -> String {
-    try mapErrors {
+    try ensureActive()
+    return try mapErrors {
       try core.revealCustomKey(baseUrl: baseUrl)
     }
   }
@@ -180,6 +191,12 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
     bridge.markStopped()?.stop()
   }
 
+  private func ensureActive() throws {
+    guard !bridge.isStopped else {
+      throw CoreError.stopped(message: "client is stopping")
+    }
+  }
+
   private func mapErrors<T>(_ body: () throws -> T) throws -> T {
     do {
       return try body()
@@ -195,25 +212,40 @@ public final class LiveReceiverCoreClient: ReceiverCoreClient, @unchecked Sendab
   }
 }
 
-private final class LiveCoreBridge: @unchecked Sendable {
+private final class LiveCoreBridge: Sendable {
   private let coreLock = OSAllocatedUnfairLock<ReceiverCoreFFI.Core?>(initialState: nil)
   private let handlerLock = OSAllocatedUnfairLock<
     (@MainActor @Sendable (ReceiverCoreEvent) -> Void)?
   >(initialState: nil)
   private let wakerLock = OSAllocatedUnfairLock<EventWaker?>(initialState: nil)
   private let stoppedLock = OSAllocatedUnfairLock(initialState: false)
+  private let pendingDrainLock = OSAllocatedUnfairLock(initialState: false)
 
   var eventHandler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)? {
-    get { handlerLock.withLock { $0 } }
-    set { handlerLock.withLock { $0 = newValue } }
+    handlerLock.withLock { $0 }
+  }
+
+  var isStopped: Bool {
+    stoppedLock.withLock { $0 }
   }
 
   func attach(waker: EventWaker) {
     wakerLock.withLock { $0 = waker }
+    wakeIfPending()
   }
 
   func setCore(_ core: ReceiverCoreFFI.Core) {
     coreLock.withLock { $0 = core }
+    wakeIfPending()
+  }
+
+  func setEventHandler(_ handler: (@MainActor @Sendable (ReceiverCoreEvent) -> Void)?) {
+    guard !isStopped else { return }
+    handlerLock.withLock { $0 = handler }
+    if handler != nil {
+      pendingDrainLock.withLock { $0 = true }
+      wakeIfPending()
+    }
   }
 
   func invalidate() {
@@ -222,15 +254,14 @@ private final class LiveCoreBridge: @unchecked Sendable {
 
   @MainActor
   func drain() {
-    guard !stoppedLock.withLock({ $0 }) else { return }
-    guard let core = coreLock.withLock({ $0 }) else {
-      wakerLock.withLock { $0 }?.wake()
+    guard !isStopped else { return }
+    guard let handler = eventHandler, let core = coreLock.withLock({ $0 }) else {
+      pendingDrainLock.withLock { $0 = true }
       return
     }
-    while !stoppedLock.withLock({ $0 }), let event = core.nextEvent() {
-      let mapped = ReceiverCoreEvent(ffiEvent: event)
-      let handler = handlerLock.withLock { $0 }
-      handler?(mapped)
+    pendingDrainLock.withLock { $0 = false }
+    while !isStopped, let event = core.nextEvent() {
+      handler(ReceiverCoreEvent(ffiEvent: event))
     }
   }
 
@@ -241,7 +272,24 @@ private final class LiveCoreBridge: @unchecked Sendable {
       return true
     }
     guard shouldStop else { return nil }
+    handlerLock.withLock { $0 = nil }
     wakerLock.withLock { $0 = nil }
-    return coreLock.withLock { $0 }
+    pendingDrainLock.withLock { $0 = false }
+    return coreLock.withLock { core -> ReceiverCoreFFI.Core? in
+      let current = core
+      core = nil
+      return current
+    }
+  }
+
+  private func wakeIfPending() {
+    guard let waker = wakerLock.withLock({ $0 }) else { return }
+    let shouldWake = pendingDrainLock.withLock { pending -> Bool in
+      guard pending else { return false }
+      pending = false
+      return true
+    }
+    guard shouldWake else { return }
+    waker.wake()
   }
 }

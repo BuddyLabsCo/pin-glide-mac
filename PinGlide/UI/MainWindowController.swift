@@ -11,13 +11,19 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate {
     rootView: AnyView? = nil,
     contentSize: CGSize = CGSize(width: 396, height: 560)
   ) {
-    let fallback = AnyView(
-      MainRootView(
-        route: .welcome,
-        localization: LocalizationController(),
-        reduceMotion: ReduceMotionObserver()
-      ))
-    self.init(rootView: rootView ?? fallback, contentSize: contentSize)
+    if let rootView {
+      self.init(rootView: rootView, contentSize: contentSize)
+    } else {
+      self.init(
+        rootView: AnyView(
+          MainRootView(
+            route: .welcome,
+            localization: LocalizationController(),
+            reduceMotion: ReduceMotionObserver()
+          )),
+        contentSize: contentSize
+      )
+    }
   }
 
   public init(rootView: AnyView, contentSize: CGSize) {

@@ -6,7 +6,7 @@ import os
 /// The mirror starts fail-closed (`nil`). Hosts update it before submitting `.sessionLocked`
 /// or `.sessionUnlocked(epoch:)`; Core reads it from foreign callbacks without ever hopping
 /// to the main actor.
-public final class SessionStateProvider: SessionEpochSource, @unchecked Sendable {
+public final class SessionStateProvider: SessionEpochSource {
   private let mirror = OSAllocatedUnfairLock<UInt64?>(initialState: nil)
 
   public init() {}

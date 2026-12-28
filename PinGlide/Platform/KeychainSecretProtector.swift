@@ -3,7 +3,7 @@ import Foundation
 import os
 
 /// File-based Login Keychain `SecretProtector` wrapping secrets in `PGK1` + AES-256-GCM.
-public final class KeychainSecretProtector: SecretProtector, @unchecked Sendable {
+public final class KeychainSecretProtector: SecretProtector, Sendable {
   public static let defaultAccount = "receiver-storage-kek"
   public static let releaseService = "com.buddylabs.pinglide.kek"
   public static let debugService = "com.buddylabs.pinglide.dev.kek"
@@ -14,7 +14,7 @@ public final class KeychainSecretProtector: SecretProtector, @unchecked Sendable
   private static let keyLength = 32
 
   private struct State {
-    var key: ZeroizableKey?
+    var key: [UInt8]?
   }
 
   private let keychain: any KEKKeychain
@@ -47,34 +47,29 @@ public final class KeychainSecretProtector: SecretProtector, @unchecked Sendable
   ///
   /// `errSecItemNotFound` is ignored silently.
   public func prewarm() throws {
-    switch keychain.read(service: service, account: account) {
-    case .found(let data):
-      try cacheKey(data)
-    case .notFound:
-      return
-    case .failure(let status):
-      throw CoreError.io(message: "Keychain read failed (\(status))")
+    try state.withLock { state in
+      guard state.key == nil else { return }
+      if let loaded = try loadExistingKey() {
+        state.key = loaded
+      }
     }
   }
 
   public func teardown() {
     state.withLock { state in
-      state.key?.zeroize()
-      state.key = nil
+      Self.zeroize(&state.key)
     }
   }
 
   deinit {
-    teardown()
+    state.withLock { state in
+      Self.zeroize(&state.key)
+    }
   }
 
   public func protect(plaintext: Data) throws -> Data {
-    let key = try keyForProtect()
-    var nonceBytes = [UInt8](repeating: 0, count: Self.nonceLength)
-    for index in nonceBytes.indices {
-      nonceBytes[index] = UInt8.random(in: UInt8.min...UInt8.max)
-    }
-    let nonce = try AES.GCM.Nonce(data: Data(nonceBytes))
+    let key = try obtainKey(createIfMissing: true)
+    let nonce = AES.GCM.Nonce()
     let sealed: AES.GCM.SealedBox
     do {
       sealed = try AES.GCM.seal(plaintext, using: key, nonce: nonce, authenticating: Self.header)
@@ -82,7 +77,7 @@ public final class KeychainSecretProtector: SecretProtector, @unchecked Sendable
       throw CoreError.io(message: "AES-GCM seal failed: \(error)")
     }
     var output = Self.header
-    output.append(contentsOf: nonceBytes)
+    nonce.withUnsafeBytes { output.append(contentsOf: $0) }
     output.append(sealed.ciphertext)
     output.append(sealed.tag)
     return output
@@ -101,15 +96,10 @@ public final class KeychainSecretProtector: SecretProtector, @unchecked Sendable
     let tagStart = ciphertext.count - Self.tagLength
     let body = ciphertext.subdata(in: nonceEnd..<tagStart)
     let tag = ciphertext.subdata(in: tagStart..<ciphertext.count)
-    let key = try keyForUnprotect()
-    let nonce: AES.GCM.Nonce
-    do {
-      nonce = try AES.GCM.Nonce(data: nonceData)
-    } catch {
-      throw CoreError.invalidData(message: "PGK1 nonce is invalid")
-    }
+    let key = try obtainKey(createIfMissing: false)
     let box: AES.GCM.SealedBox
     do {
+      let nonce = try AES.GCM.Nonce(data: nonceData)
       box = try AES.GCM.SealedBox(nonce: nonce, ciphertext: body, tag: tag)
     } catch {
       throw CoreError.invalidData(message: "PGK1 payload is malformed")
@@ -121,102 +111,72 @@ public final class KeychainSecretProtector: SecretProtector, @unchecked Sendable
     }
   }
 
-  private func keyForUnprotect() throws -> SymmetricKey {
-    if let cached = state.withLock({ $0.key }) {
-      return cached.symmetricKey
-    }
-    switch keychain.read(service: service, account: account) {
-    case .found(let data):
-      let key = try cachedKey(from: data)
-      return key.symmetricKey
-    case .notFound:
-      throw CoreError.invalidData(message: "PGK1 KEK is missing")
-    case .failure(let status):
-      throw CoreError.io(message: "Keychain read failed (\(status))")
-    }
-  }
-
-  private func keyForProtect() throws -> SymmetricKey {
-    if let cached = state.withLock({ $0.key }) {
-      return cached.symmetricKey
-    }
-    switch keychain.read(service: service, account: account) {
-    case .found(let data):
-      return try cachedKey(from: data).symmetricKey
-    case .notFound:
-      return try createKey().symmetricKey
-    case .failure(let status):
-      throw CoreError.io(message: "Keychain read failed (\(status))")
-    }
-  }
-
-  private func createKey() throws -> ZeroizableKey {
-    let generated = SymmetricKey(size: .bits256)
-    let data = generated.withUnsafeBytes { Data($0) }
-    switch keychain.create(service: service, account: account, value: data) {
-    case .created:
-      return try cachedKey(from: data)
-    case .duplicate:
-      switch keychain.read(service: service, account: account) {
-      case .found(let existing):
-        return try cachedKey(from: existing)
-      case .notFound:
-        throw CoreError.io(message: "Keychain KEK vanished after duplicate error")
-      case .failure(let status):
-        throw CoreError.io(message: "Keychain read failed (\(status))")
+  private func obtainKey(createIfMissing: Bool) throws -> SymmetricKey {
+    try state.withLock { state in
+      if let cached = state.key {
+        return cached.withUnsafeBytes { SymmetricKey(data: $0) }
       }
+      if let loaded = try loadExistingKey() {
+        state.key = loaded
+        return loaded.withUnsafeBytes { SymmetricKey(data: $0) }
+      }
+      guard createIfMissing else {
+        throw CoreError.invalidData(message: "PGK1 KEK is missing")
+      }
+      let created = try createKey()
+      state.key = created
+      return created.withUnsafeBytes { SymmetricKey(data: $0) }
+    }
+  }
+
+  private func loadExistingKey() throws -> [UInt8]? {
+    switch keychain.read(service: service, account: account) {
+    case .found(let data):
+      return try Self.validatedKeyBytes(data)
+    case .notFound:
+      return nil
+    case .failure(let status):
+      throw CoreError.io(message: "Keychain read failed (\(status))")
+    }
+  }
+
+  private func createKey() throws -> [UInt8] {
+    let generated = SymmetricKey(size: .bits256)
+    let keyBytes = generated.withUnsafeBytes { Array($0) }
+    var keyData = Data(keyBytes)
+    defer {
+      keyData.withUnsafeMutableBytes { raw in
+        if let base = raw.baseAddress {
+          memset_s(base, raw.count, 0, raw.count)
+        }
+      }
+    }
+    switch keychain.create(service: service, account: account, value: keyData) {
+    case .created:
+      return keyBytes
+    case .duplicate:
+      guard let existing = try loadExistingKey() else {
+        throw CoreError.io(message: "Keychain KEK vanished after duplicate error")
+      }
+      return existing
     case .failure(let status):
       throw CoreError.io(message: "Keychain write failed (\(status))")
     }
   }
 
-  private func cacheKey(_ data: Data) throws {
-    let key = ZeroizableKey(bytes: Array(data))
-    guard key.count == Self.keyLength else {
-      key.zeroize()
+  private static func validatedKeyBytes(_ data: Data) throws -> [UInt8] {
+    guard data.count == keyLength else {
       throw CoreError.invalidData(message: "Keychain KEK has an invalid length")
     }
-    state.withLock { state in
-      state.key?.zeroize()
-      state.key = key
+    return data.withUnsafeBytes { Array($0) }
+  }
+
+  private static func zeroize(_ key: inout [UInt8]?) {
+    key?.withUnsafeMutableBytes { raw in
+      if let base = raw.baseAddress {
+        memset_s(base, raw.count, 0, raw.count)
+      }
     }
-  }
-
-  private func cachedKey(from data: Data) throws -> ZeroizableKey {
-    try cacheKey(data)
-    guard let key = state.withLock({ $0.key }) else {
-      throw CoreError.io(message: "Keychain KEK cache is unavailable")
-    }
-    return key
-  }
-}
-
-private final class ZeroizableKey: @unchecked Sendable {
-  private var pointer: UnsafeMutablePointer<UInt8>?
-  let count: Int
-
-  init(bytes: [UInt8]) {
-    count = bytes.count
-    let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: bytes.count)
-    buffer.initialize(from: bytes, count: bytes.count)
-    pointer = buffer
-  }
-
-  var symmetricKey: SymmetricKey {
-    guard let pointer else {
-      return SymmetricKey(data: Data())
-    }
-    return SymmetricKey(data: Data(bytes: pointer, count: count))
-  }
-
-  func zeroize() {
-    guard let pointer else { return }
-    memset_s(pointer, count, 0, count)
-    pointer.deallocate()
-    self.pointer = nil
-  }
-
-  deinit {
-    zeroize()
+    key = nil
   }
 }

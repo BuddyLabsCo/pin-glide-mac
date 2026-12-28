@@ -14,6 +14,15 @@ private final class HookRecorder {
 }
 
 @MainActor
+private final class TabBuildCounter {
+  var tabs: [SettingsTab] = []
+
+  func record(_ tab: SettingsTab) {
+    tabs.append(tab)
+  }
+}
+
+@MainActor
 private func makeLocalization() -> LocalizationController {
   LocalizationController(
     preference: .english,
@@ -68,26 +77,60 @@ struct SettingsWindowControllerTests {
     #expect(toolbar.selectedItemIdentifier == SettingsTab.general.toolbarIdentifier)
     #expect(controller.toolbarSelectableItemIdentifiers(toolbar).count == 2)
 
+    if toolbar.items.isEmpty {
+      toolbar.insertItem(withItemIdentifier: SettingsTab.general.toolbarIdentifier, at: 0)
+      toolbar.insertItem(withItemIdentifier: SettingsTab.aiExtraction.toolbarIdentifier, at: 1)
+    }
     let generalItem = try #require(
-      controller.toolbar(
-        toolbar, itemForItemIdentifier: SettingsTab.general.toolbarIdentifier,
-        willBeInsertedIntoToolbar: true))
+      toolbar.items.first { $0.itemIdentifier == SettingsTab.general.toolbarIdentifier })
     let aiItem = try #require(
-      controller.toolbar(
-        toolbar, itemForItemIdentifier: SettingsTab.aiExtraction.toolbarIdentifier,
-        willBeInsertedIntoToolbar: true))
+      toolbar.items.first { $0.itemIdentifier == SettingsTab.aiExtraction.toolbarIdentifier })
     #expect(generalItem.label == "General")
     #expect(aiItem.label == "AI Extraction")
     #expect(generalItem.image != nil)
     #expect(generalItem.action != nil)
+    #expect(window.title == "Settings")
 
     localization.setPreference(.chinese)
-    let zhItem = try #require(
-      controller.toolbar(
-        toolbar, itemForItemIdentifier: SettingsTab.aiExtraction.toolbarIdentifier,
-        willBeInsertedIntoToolbar: true))
-    #expect(zhItem.label == "AI 提取")
-    #expect(window.title == "通用")
+    #expect(aiItem.label == "AI 提取")
+    #expect(aiItem.toolTip == "AI 提取")
+    #expect(generalItem.label == "通用")
+    #expect(window.title == "设置")
+  }
+
+  @Test("Settings window uses the 260 ms resize duration override")
+  func resizeAnimationDuration() throws {
+    let scheduler = ManualWindowTransitionScheduler()
+    let reduceMotion = ControllableReduceMotion(false)
+    let controller = makeSettingsController(
+      scheduler: scheduler, reduceMotion: reduceMotion.makeObserver())
+    let window = try #require(controller.window as? SettingsWindow)
+    #expect(window.resizeAnimationDuration == 0.26)
+    #expect(window.animationResizeTime(NSRect(x: 0, y: 0, width: 484, height: 320)) == 0.26)
+  }
+
+  @Test("tab switches build each tab content exactly once")
+  func contentBuiltOncePerTab() {
+    let scheduler = ManualWindowTransitionScheduler()
+    let reduceMotion = ControllableReduceMotion(false)
+    let counter = TabBuildCounter()
+    let controller = SettingsWindowController(
+      tab: .general,
+      localization: makeLocalization(),
+      reduceMotion: reduceMotion.makeObserver(),
+      scheduler: scheduler,
+      contentWidth: 484,
+      initialContentHeight: 300,
+      maximumWindowHeightProvider: { 900 },
+      contentBuilder: { tab in
+        counter.record(tab)
+        return AnyView(Color.clear.frame(width: 484, height: 300))
+      }
+    )
+    #expect(counter.tabs == [.general])
+    controller.selectTab(.aiExtraction)
+    #expect(counter.tabs == [.general, .aiExtraction])
+    scheduler.completePending()
   }
 
   @Test("animated height change suppresses scrollbars until settled")
@@ -117,9 +160,7 @@ struct SettingsWindowControllerTests {
     #expect(!controller.scrollView.hasVerticalScroller)
     #expect(!controller.scrollView.allowsScrolling)
     #expect(!controller.isScrollingEnabled)
-    #expect(
-      abs(window.frame.height - (500 + (window.frame.height - controller.scrollView.frame.height)))
-        < 1)
+    #expect(abs(window.contentRect(forFrameRect: window.frame).height - 500) < 1)
   }
 
   @Test("height caps to desktop visible frame and enables scrolling only after settle")

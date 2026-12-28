@@ -19,7 +19,7 @@ public struct DispatchMainQueueScheduler: MainQueueScheduling {
 /// `drainScheduled` from false to true under a lock and schedules one main-queue turn. The
 /// main-actor drain resets `drainScheduled` before calling the drain handler so events that
 /// arrive while draining schedule a follow-up turn.
-public final class EventWaker: @unchecked Sendable {
+public final class EventWaker: Sendable {
   private let drainScheduled = OSAllocatedUnfairLock(initialState: false)
   private let scheduler: any MainQueueScheduling
   private let drainHandler: @MainActor @Sendable () -> Void

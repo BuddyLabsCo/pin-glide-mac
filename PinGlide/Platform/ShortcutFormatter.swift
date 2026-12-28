@@ -1,3 +1,4 @@
+import Carbon
 import Foundation
 
 public struct ShortcutModifiers: Equatable, Hashable, Sendable {
@@ -29,31 +30,77 @@ public struct ShortcutChord: Equatable, Hashable, Sendable {
   }
 }
 
-/// Layout-stable formatter mapping macOS virtual key codes to US-layout glyphs.
+/// Layout-stable formatter mapping macOS virtual key codes to display glyphs.
 public enum ShortcutFormatter {
   private static let controlGlyph = "⌃"
   private static let optionGlyph = "⌥"
   private static let shiftGlyph = "⇧"
   private static let commandGlyph = "⌘"
 
-  private static let ansiKeys: [UInt32: String] = [
-    0x00: "A", 0x01: "S", 0x02: "D", 0x03: "F", 0x04: "H", 0x05: "G",
-    0x06: "Z", 0x07: "X", 0x08: "C", 0x09: "V", 0x0B: "B", 0x0C: "Q",
-    0x0D: "W", 0x0E: "E", 0x0F: "R", 0x10: "Y", 0x11: "T", 0x12: "1",
-    0x13: "2", 0x14: "3", 0x15: "4", 0x16: "6", 0x17: "5", 0x18: "=",
-    0x19: "9", 0x1A: "7", 0x1B: "-", 0x1C: "8", 0x1D: "0", 0x1E: "]",
-    0x1F: "O", 0x20: "U", 0x21: "[", 0x22: "I", 0x23: "P", 0x24: "↩",
-    0x25: "L", 0x26: "J", 0x27: "'", 0x28: "K", 0x29: ";", 0x2A: "\\",
-    0x2B: ",", 0x2C: "/", 0x2D: "N", 0x2E: "M", 0x2F: ".", 0x30: "⇥",
-    0x31: "␣", 0x32: "`", 0x33: "⌫", 0x35: "⎋",
-    0x36: "⌘", 0x37: "⌘", 0x38: "⇧", 0x39: "⇪", 0x3A: "⌥", 0x3B: "⌃",
-    0x3C: "⇧", 0x3D: "⌥", 0x3E: "⌃", 0x3F: "fn",
-    0x7B: "←", 0x7C: "→", 0x7D: "↓", 0x7E: "↑",
-    0x73: "↖", 0x74: "↘", 0x75: "⌦", 0x76: "⌤", 0x77: "⌅",
-    0x78: "F1", 0x79: "F2", 0x7A: "F3", 0x63: "F4", 0x64: "F5",
-    0x60: "F6", 0x61: "F7", 0x62: "F8", 0x65: "F9", 0x6D: "F10",
-    0x67: "F11", 0x6F: "F12", 0x69: "F13", 0x6B: "F14", 0x71: "F15",
-    0x6A: "F16", 0x40: "F17", 0x4F: "F18", 0x50: "F19", 0x5A: "F20",
+  private static let specialKeyGlyphs: [UInt32: String] = [
+    UInt32(kVK_Return): "↩",
+    UInt32(kVK_Tab): "⇥",
+    UInt32(kVK_Space): "␣",
+    UInt32(kVK_Delete): "⌫",
+    UInt32(kVK_Escape): "⎋",
+    UInt32(kVK_ForwardDelete): "⌦",
+    UInt32(kVK_LeftArrow): "←",
+    UInt32(kVK_RightArrow): "→",
+    UInt32(kVK_DownArrow): "↓",
+    UInt32(kVK_UpArrow): "↑",
+    UInt32(kVK_PageUp): "⇞",
+    UInt32(kVK_PageDown): "⇟",
+    UInt32(kVK_Home): "↖",
+    UInt32(kVK_End): "↘",
+    UInt32(kVK_Help): "?⃝",
+    UInt32(kVK_ANSI_KeypadClear): "⌧",
+    UInt32(kVK_ANSI_KeypadDecimal): ".",
+    UInt32(kVK_ANSI_KeypadMultiply): "*",
+    UInt32(kVK_ANSI_KeypadPlus): "+",
+    UInt32(kVK_ANSI_KeypadDivide): "/",
+    UInt32(kVK_ANSI_KeypadEnter): "⌤",
+    UInt32(kVK_ANSI_KeypadMinus): "-",
+    UInt32(kVK_ANSI_KeypadEquals): "=",
+    UInt32(kVK_ANSI_Keypad0): "0",
+    UInt32(kVK_ANSI_Keypad1): "1",
+    UInt32(kVK_ANSI_Keypad2): "2",
+    UInt32(kVK_ANSI_Keypad3): "3",
+    UInt32(kVK_ANSI_Keypad4): "4",
+    UInt32(kVK_ANSI_Keypad5): "5",
+    UInt32(kVK_ANSI_Keypad6): "6",
+    UInt32(kVK_ANSI_Keypad7): "7",
+    UInt32(kVK_ANSI_Keypad8): "8",
+    UInt32(kVK_ANSI_Keypad9): "9",
+    UInt32(kVK_Command): commandGlyph,
+    UInt32(kVK_RightCommand): commandGlyph,
+    UInt32(kVK_Shift): shiftGlyph,
+    UInt32(kVK_RightShift): shiftGlyph,
+    UInt32(kVK_Option): optionGlyph,
+    UInt32(kVK_RightOption): optionGlyph,
+    UInt32(kVK_Control): controlGlyph,
+    UInt32(kVK_RightControl): controlGlyph,
+    UInt32(kVK_CapsLock): "⇪",
+    UInt32(kVK_Function): "fn",
+    UInt32(kVK_F1): "F1",
+    UInt32(kVK_F2): "F2",
+    UInt32(kVK_F3): "F3",
+    UInt32(kVK_F4): "F4",
+    UInt32(kVK_F5): "F5",
+    UInt32(kVK_F6): "F6",
+    UInt32(kVK_F7): "F7",
+    UInt32(kVK_F8): "F8",
+    UInt32(kVK_F9): "F9",
+    UInt32(kVK_F10): "F10",
+    UInt32(kVK_F11): "F11",
+    UInt32(kVK_F12): "F12",
+    UInt32(kVK_F13): "F13",
+    UInt32(kVK_F14): "F14",
+    UInt32(kVK_F15): "F15",
+    UInt32(kVK_F16): "F16",
+    UInt32(kVK_F17): "F17",
+    UInt32(kVK_F18): "F18",
+    UInt32(kVK_F19): "F19",
+    UInt32(kVK_F20): "F20",
   ]
 
   public static func modifierSymbols(_ modifiers: ShortcutModifiers) -> String {
@@ -66,10 +113,49 @@ public enum ShortcutFormatter {
   }
 
   public static func keyGlyph(forKeyCode keyCode: UInt32) -> String {
-    ansiKeys[keyCode] ?? "Key\(keyCode)"
+    if let special = specialKeyGlyphs[keyCode] {
+      return special
+    }
+    if let translated = translateWithCurrentLayout(keyCode: keyCode) {
+      return translated.uppercased()
+    }
+    return "Key\(keyCode)"
   }
 
   public static func label(for chord: ShortcutChord) -> String {
     modifierSymbols(chord.modifiers) + keyGlyph(forKeyCode: chord.keyCode)
+  }
+
+  private static func translateWithCurrentLayout(keyCode: UInt32) -> String? {
+    guard
+      let sourceReference = TISCopyCurrentASCIICapableKeyboardLayoutInputSource(),
+      let layoutPointer = TISGetInputSourceProperty(
+        sourceReference.takeRetainedValue(), kTISPropertyUnicodeKeyLayoutData)
+    else {
+      return nil
+    }
+    let layoutData = Unmanaged<CFData>.fromOpaque(layoutPointer).takeUnretainedValue() as Data
+    return layoutData.withUnsafeBytes { raw -> String? in
+      guard let layout = raw.bindMemory(to: UCKeyboardLayout.self).baseAddress else {
+        return nil
+      }
+      var deadKeyState: UInt32 = 0
+      var characters = [UniChar](repeating: 0, count: 4)
+      var length = 0
+      let status = UCKeyTranslate(
+        layout,
+        UInt16(keyCode),
+        UInt16(kUCKeyActionDisplay),
+        0,
+        UInt32(LMGetKbdType()),
+        OptionBits(kUCKeyTranslateNoDeadKeysBit),
+        &deadKeyState,
+        characters.count,
+        &length,
+        &characters
+      )
+      guard status == noErr, length > 0 else { return nil }
+      return String(utf16CodeUnits: characters, count: length)
+    }
   }
 }

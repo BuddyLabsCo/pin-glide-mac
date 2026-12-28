@@ -3,7 +3,7 @@ import os
 
 @testable import PinGlide
 
-final class FakeLatestOtpHandle: LatestOtpHandle, @unchecked Sendable {
+final class FakeLatestOtpHandle: LatestOtpHandle {
   struct State {
     var code: String
     var order: UInt64
@@ -39,7 +39,7 @@ final class FakeLatestOtpHandle: LatestOtpHandle, @unchecked Sendable {
   }
 }
 
-final class FakePopupSourceHandle: PopupSourceHandle, @unchecked Sendable {
+final class FakePopupSourceHandle: PopupSourceHandle {
   struct State {
     var order: UInt64
     var active: Bool
@@ -88,23 +88,36 @@ final class FakePopupSourceHandle: PopupSourceHandle, @unchecked Sendable {
   }
 }
 
-final class FakePopupUpdateHandle: PopupUpdateHandle, @unchecked Sendable {
-  var isCurrentValue: Bool
+final class FakePopupUpdateHandle: PopupUpdateHandle {
+  private struct State {
+    var current: Bool
+    var extraction: ExtractionState
+  }
+
+  private let lock: OSAllocatedUnfairLock<State>
   let sourceValue: any PopupSourceHandle
-  var stateValue: ExtractionState
 
   init(
     isCurrent: Bool = true,
     source: any PopupSourceHandle = FakePopupSourceHandle(),
     state: ExtractionState = .pending
   ) {
-    isCurrentValue = isCurrent
+    lock = OSAllocatedUnfairLock(initialState: State(current: isCurrent, extraction: state))
     sourceValue = source
-    stateValue = state
+  }
+
+  var isCurrentValue: Bool {
+    get { lock.withLock { $0.current } }
+    set { lock.withLock { $0.current = newValue } }
+  }
+
+  var stateValue: ExtractionState {
+    get { lock.withLock { $0.extraction } }
+    set { lock.withLock { $0.extraction = newValue } }
   }
 
   func isCurrent() -> Bool {
-    isCurrentValue
+    lock.withLock { $0.current }
   }
 
   func source() -> any PopupSourceHandle {
@@ -112,11 +125,11 @@ final class FakePopupUpdateHandle: PopupUpdateHandle, @unchecked Sendable {
   }
 
   func state() -> ExtractionState {
-    stateValue
+    lock.withLock { $0.extraction }
   }
 }
 
-final class FakePairingOperationHandle: PairingOperationHandle, @unchecked Sendable {
+final class FakePairingOperationHandle: PairingOperationHandle {
   struct State {
     var progress: PairingProgress = .preparing
     var qr: PairingQr?
@@ -186,7 +199,7 @@ final class FakePairingOperationHandle: PairingOperationHandle, @unchecked Senda
   }
 }
 
-final class FakeReceiverRegistrationHandle: ReceiverRegistrationHandle, @unchecked Sendable {
+final class FakeReceiverRegistrationHandle: ReceiverRegistrationHandle {
   struct State {
     var snapshot = RegistrationSnapshot(status: .unregistered, pairings: [])
     var renameHandler: @Sendable (String, String) throws -> String = { _, name in name }

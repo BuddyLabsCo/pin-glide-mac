@@ -30,13 +30,26 @@ public enum PinGlideColor {
     light: 0xFFFFFF, dark: 0x2C3735, lightAlpha: 0.86, darkAlpha: 0.76)
   public static let cardBorder = adaptive(
     light: 0x103028, dark: 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.10)
-  public static let inputBackground = adaptive(light: 0xFFFFFF, dark: 0x141B1A)
+  public static let inputBackground = adaptive(
+    light: 0xFFFFFF, dark: 0x141B1A, darkAlpha: 0.84)
   public static let inputBorder = adaptive(
     light: 0x103028, dark: 0xFFFFFF, lightAlpha: 0.18, darkAlpha: 0.16)
   public static let secondaryButtonBackground = adaptive(
     light: 0xFFFFFF, dark: 0x3A4845, lightAlpha: 0.90, darkAlpha: 0.78)
   public static let secondaryButtonBorder = adaptive(
     light: 0x103028, dark: 0xFFFFFF, lightAlpha: 0.14, darkAlpha: 0.14)
+
+  public static let popupBackground = adaptive(
+    light: 0xFBFDFC, dark: 0x222C2B, lightAlpha: 0.86, darkAlpha: 0.84)
+  public static let popupBorder = adaptive(
+    light: 0xFFFFFF, dark: 0xFFFFFF, lightAlpha: 0.72, darkAlpha: 0.19)
+  public static let popupOuterBorder = adaptive(
+    light: 0x103028, dark: 0x000000, lightAlpha: 0.12, darkAlpha: 0.45)
+  public static let popupCloseBackground = adaptive(
+    light: 0xF4F7F6, dark: 0x303B39, lightAlpha: 0.94, darkAlpha: 0.95)
+  public static let popupCloseColor = adaptive(light: 0x465B55, dark: 0xCFE0DC)
+  public static let popupOtpBackground = adaptive(
+    light: 0x006B60, dark: 0x2DD4BF, lightAlpha: 0.075, darkAlpha: 0.12)
 
   private static func adaptive(
     light: UInt32,
@@ -60,12 +73,20 @@ public enum PinGlideColor {
   }
 }
 
+public enum PinGlideRadius {
+  public static let popup: CGFloat = 22
+  public static let otpCapsule: CGFloat = 13
+  public static let displayFrame: CGFloat = 16
+  public static let groupedList: CGFloat = 12
+  public static let control: CGFloat = 9
+}
+
 public enum PinGlideTypography {
   public static let body = Font.system(size: 13)
   public static let bodyEmphasized = Font.system(size: 13, weight: .semibold)
   public static let secondary = Font.system(size: 12)
   public static let caption = Font.system(size: 11.5)
-  public static let headline = Font.system(size: 18, weight: .semibold)
+  public static let headline = Font.system(size: 26, weight: .bold)
   public static let title = Font.system(size: 15, weight: .semibold)
   public static let sectionLabel = Font.system(size: 12, weight: .semibold)
   public static let otp = Font.system(size: 26, weight: .bold, design: .monospaced)

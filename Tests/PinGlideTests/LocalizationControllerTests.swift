@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import PinGlide
 
@@ -10,10 +11,15 @@ private final class LanguagePreferenceBox {
   }
 }
 
-private final class ChangeCounter: @unchecked Sendable {
-  var value = 0
+private final class ChangeCounter: Sendable {
+  private let storage = OSAllocatedUnfairLock(initialState: 0)
+
+  var value: Int {
+    storage.withLock { $0 }
+  }
+
   func increment() {
-    value += 1
+    storage.withLock { $0 += 1 }
   }
 }
 
@@ -90,24 +96,25 @@ struct LocalizationControllerTests {
     #expect(defaultsBefore == defaultsAfter)
   }
 
-  @Test("didChangeNotification posts only when the resolved language changes")
+  @Test("didChangeNotification posts on the injected center only when language changes")
   func changeNotification() {
+    let center = NotificationCenter()
+    let controller = LocalizationController(
+      preference: .english,
+      bundle: .main,
+      notificationCenter: center,
+      preferredLanguages: { ["en-US"] }
+    )
     let counter = ChangeCounter()
-    let token = NotificationCenter.default.addObserver(
+    let token = center.addObserver(
       forName: LocalizationController.didChangeNotification,
-      object: nil,
+      object: controller,
       queue: nil
     ) { _ in
       counter.increment()
     }
-    defer { NotificationCenter.default.removeObserver(token) }
+    defer { center.removeObserver(token) }
 
-    let controller = LocalizationController(
-      preference: .english,
-      bundle: .main,
-      notificationCenter: NotificationCenter(),
-      preferredLanguages: { ["en-US"] }
-    )
     controller.setPreference(.english)
     #expect(counter.value == 0)
     controller.setPreference(.chinese)

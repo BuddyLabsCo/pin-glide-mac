@@ -2,15 +2,10 @@ import AppKit
 
 extension SettingsWindowController: NSToolbarDelegate {
   public func refreshLocalizedChrome() {
-    let title = localization.localized(selectedTab.localizedKey)
-    window?.title = title
+    window?.title = localization.localized("settings.title")
     for item in window?.toolbar?.items ?? [] {
       guard let tab = SettingsTab(toolbarIdentifier: item.itemIdentifier) else { continue }
-      let label = localization.localized(tab.localizedKey)
-      item.label = label
-      item.paletteLabel = label
-      item.toolTip = label
-      item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: label)
+      configure(item, for: tab)
     }
   }
 
@@ -20,14 +15,18 @@ extension SettingsWindowController: NSToolbarDelegate {
   ) -> NSToolbarItem? {
     guard let tab = SettingsTab(toolbarIdentifier: itemIdentifier) else { return nil }
     let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+    configure(item, for: tab)
+    item.target = self
+    item.action = #selector(toolbarTabClicked(_:))
+    return item
+  }
+
+  private func configure(_ item: NSToolbarItem, for tab: SettingsTab) {
     let label = localization.localized(tab.localizedKey)
     item.label = label
     item.paletteLabel = label
     item.toolTip = label
     item.image = NSImage(systemSymbolName: tab.symbolName, accessibilityDescription: label)
-    item.target = self
-    item.action = #selector(toolbarTabClicked(_:))
-    return item
   }
 
   public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {

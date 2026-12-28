@@ -23,7 +23,7 @@ public final class LocalizationController {
 
   @ObservationIgnored private let bundle: Bundle
   @ObservationIgnored private let preferredLanguages: () -> [String]
-  @ObservationIgnored private let notificationCenter: NotificationCenter
+  public let notificationCenter: NotificationCenter
   @ObservationIgnored nonisolated(unsafe) private var observer: NSObjectProtocol?
   @ObservationIgnored private var cachedBundles: [ResolvedLanguage: Bundle] = [:]
 
@@ -39,20 +39,12 @@ public final class LocalizationController {
     self.notificationCenter = notificationCenter
     self.resolvedLanguage = Self.resolve(
       preference: preference, preferredLanguages: preferredLanguages())
-    observer = notificationCenter.addObserver(
-      forName: NSLocale.currentLocaleDidChangeNotification,
-      object: nil,
-      queue: nil
-    ) { [weak self] _ in
-      if Thread.isMainThread {
-        MainActor.assumeIsolated {
-          self?.refresh()
-        }
-      } else {
-        Task { @MainActor [weak self] in
-          self?.refresh()
-        }
-      }
+    observer = MainActorNotificationObserver.observe(
+      center: notificationCenter,
+      name: NSLocale.currentLocaleDidChangeNotification,
+      object: nil
+    ) { [weak self] in
+      self?.refresh()
     }
   }
 
@@ -81,7 +73,7 @@ public final class LocalizationController {
       preference: newPreference, preferredLanguages: preferredLanguages())
     revision += 1
     if resolvedLanguage != previousLanguage {
-      NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+      notificationCenter.post(name: Self.didChangeNotification, object: self)
     }
   }
 
@@ -91,7 +83,7 @@ public final class LocalizationController {
       preference: preference, preferredLanguages: preferredLanguages())
     revision += 1
     if resolvedLanguage != previousLanguage {
-      NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
+      notificationCenter.post(name: Self.didChangeNotification, object: self)
     }
   }
 

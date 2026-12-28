@@ -100,6 +100,10 @@ public enum PinGlideSurfaceFactory {
     view.material = material.fallbackEffectMaterial
     view.blendingMode = .behindWindow
     view.state = .active
+    view.wantsLayer = true
+    view.layer?.cornerRadius = cornerRadius
+    view.layer?.cornerCurve = .continuous
+    view.layer?.masksToBounds = true
     return view
   }
 }

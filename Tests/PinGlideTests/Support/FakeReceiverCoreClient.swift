@@ -3,7 +3,7 @@ import os
 
 @testable import PinGlide
 
-final class FakeReceiverCoreClient: ReceiverCoreClient, @unchecked Sendable {
+final class FakeReceiverCoreClient: ReceiverCoreClient {
   struct SavedCustomModel: Equatable, Sendable {
     let baseUrl: String
     let modelName: String

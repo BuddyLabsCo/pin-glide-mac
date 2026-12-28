@@ -16,15 +16,18 @@ enum RawJSONError: Error, Equatable {
   case invalidNumber
   case invalidEscape
   case trailingContent
+  case nestingTooDeep
 }
 
 struct RawJSONParser {
+  private static let maximumDepth = 64
+
   private let bytes: [UInt8]
   private var index = 0
 
   static func parse(_ data: Data) throws -> RawJSONValue {
     var parser = RawJSONParser(bytes: Array(data))
-    let value = try parser.parseValue()
+    let value = try parser.parseValue(depth: 0)
     parser.skipWhitespace()
     guard parser.index == parser.bytes.count else { throw RawJSONError.trailingContent }
     return value
@@ -34,12 +37,13 @@ struct RawJSONParser {
     self.bytes = bytes
   }
 
-  private mutating func parseValue() throws -> RawJSONValue {
+  private mutating func parseValue(depth: Int) throws -> RawJSONValue {
+    guard depth < Self.maximumDepth else { throw RawJSONError.nestingTooDeep }
     skipWhitespace()
     guard index < bytes.count else { throw RawJSONError.unexpectedEnd }
     switch bytes[index] {
-    case UInt8(ascii: "{"): return try parseObject()
-    case UInt8(ascii: "["): return try parseArray()
+    case UInt8(ascii: "{"): return try parseObject(depth: depth)
+    case UInt8(ascii: "["): return try parseArray(depth: depth)
     case UInt8(ascii: "\""): return .string(try parseString())
     case UInt8(ascii: "t"):
       try parseLiteral("true")
@@ -54,7 +58,7 @@ struct RawJSONParser {
     }
   }
 
-  private mutating func parseObject() throws -> RawJSONValue {
+  private mutating func parseObject(depth: Int) throws -> RawJSONValue {
     index += 1
     var result: [String: RawJSONValue] = [:]
     skipWhitespace()
@@ -67,7 +71,7 @@ struct RawJSONParser {
       let key = try parseString()
       skipWhitespace()
       guard consume(UInt8(ascii: ":")) else { throw RawJSONError.unexpectedCharacter }
-      let value = try parseValue()
+      let value = try parseValue(depth: depth + 1)
       result[key] = value
       skipWhitespace()
       if consume(UInt8(ascii: ",")) { continue }
@@ -76,13 +80,13 @@ struct RawJSONParser {
     }
   }
 
-  private mutating func parseArray() throws -> RawJSONValue {
+  private mutating func parseArray(depth: Int) throws -> RawJSONValue {
     index += 1
     var result: [RawJSONValue] = []
     skipWhitespace()
     if consume(UInt8(ascii: "]")) { return .array(result) }
     while true {
-      result.append(try parseValue())
+      result.append(try parseValue(depth: depth + 1))
       skipWhitespace()
       if consume(UInt8(ascii: ",")) { continue }
       guard consume(UInt8(ascii: "]")) else { throw RawJSONError.unexpectedCharacter }
@@ -182,8 +186,8 @@ struct RawJSONParser {
     let start = index
     if index < bytes.count, bytes[index] == UInt8(ascii: "-") { index += 1 }
     try parseIntegerDigits()
-    parseFractionDigits()
-    parseExponentDigits()
+    try parseFractionDigits()
+    try parseExponentDigits()
     guard let text = String(bytes: bytes[start..<index], encoding: .utf8) else {
       throw RawJSONError.invalidNumber
     }
@@ -202,13 +206,16 @@ struct RawJSONParser {
     skipDigits()
   }
 
-  private mutating func parseFractionDigits() {
+  private mutating func parseFractionDigits() throws {
     guard index < bytes.count, bytes[index] == UInt8(ascii: ".") else { return }
     index += 1
-    while index < bytes.count, isDigit(bytes[index]) { index += 1 }
+    guard index < bytes.count, isDigit(bytes[index]) else {
+      throw RawJSONError.invalidNumber
+    }
+    skipDigits()
   }
 
-  private mutating func parseExponentDigits() {
+  private mutating func parseExponentDigits() throws {
     guard index < bytes.count,
       bytes[index] == UInt8(ascii: "e") || bytes[index] == UInt8(ascii: "E")
     else { return }
@@ -217,7 +224,10 @@ struct RawJSONParser {
       index < bytes.count
       && (bytes[index] == UInt8(ascii: "+") || bytes[index] == UInt8(ascii: "-"))
     if hasSign { index += 1 }
-    while index < bytes.count, isDigit(bytes[index]) { index += 1 }
+    guard index < bytes.count, isDigit(bytes[index]) else {
+      throw RawJSONError.invalidNumber
+    }
+    skipDigits()
   }
 
   private mutating func skipDigits() {
