@@ -131,17 +131,16 @@ struct WindowCaretToEndBridge: NSViewRepresentable {
 final class WindowCaretToEndView: NSView {
   private var handledRequest = 0
   private var pendingRequest: Int?
+  private var settleScheduled = false
   private var observers: [NSObjectProtocol] = []
 
   func requestCaretToEnd(_ request: Int) {
     guard request != handledRequest else { return }
     handledRequest = request
     pendingRequest = request
-    if attemptCaretToEnd() { return }
     installObservers()
-    DispatchQueue.main.async { [weak self] in
-      self?.attemptCaretToEnd()
-    }
+    _ = applyCaret()
+    scheduleSettle()
   }
 
   func cancel() {
@@ -149,17 +148,33 @@ final class WindowCaretToEndView: NSView {
     removeObservers()
   }
 
-  @discardableResult
-  private func attemptCaretToEnd() -> Bool {
+  private func applyCaret() -> Bool {
     guard pendingRequest != nil else { return false }
     guard let window, window.isKeyWindow,
       let editor = window.firstResponder as? NSTextView
     else { return false }
     let length = (editor.string as NSString).length
     editor.setSelectedRange(NSRange(location: length, length: 0))
-    pendingRequest = nil
-    removeObservers()
     return true
+  }
+
+  private func scheduleSettle() {
+    guard !settleScheduled else { return }
+    settleScheduled = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.settleScheduled = false
+      guard self.pendingRequest != nil else { return }
+      if self.applyCaret() {
+        self.pendingRequest = nil
+        self.removeObservers()
+      }
+    }
+  }
+
+  private func handleFocusChange() {
+    _ = applyCaret()
+    scheduleSettle()
   }
 
   private func installObservers() {
@@ -172,7 +187,7 @@ final class WindowCaretToEndView: NSView {
           name: NSWindow.didBecomeKeyNotification,
           object: window
         ) { [weak self] in
-          self?.attemptCaretToEnd()
+          self?.handleFocusChange()
         })
       observers.append(
         MainActorNotificationObserver.observe(
@@ -180,7 +195,7 @@ final class WindowCaretToEndView: NSView {
           name: NSWindow.didUpdateNotification,
           object: window
         ) { [weak self] in
-          self?.attemptCaretToEnd()
+          self?.handleFocusChange()
         })
     }
     observers.append(
@@ -189,7 +204,7 @@ final class WindowCaretToEndView: NSView {
         name: NSControl.textDidBeginEditingNotification,
         object: nil
       ) { [weak self] in
-        self?.attemptCaretToEnd()
+        self?.handleFocusChange()
       })
   }
 
@@ -203,6 +218,13 @@ final class WindowCaretToEndView: NSView {
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
-    if window == nil { cancel() }
+    guard pendingRequest != nil else { return }
+    if window == nil {
+      cancel()
+    } else {
+      removeObservers()
+      installObservers()
+      handleFocusChange()
+    }
   }
 }
