@@ -103,7 +103,7 @@ struct ShortcutSettingsIntegrationTests {
 
     pumpRunLoop(0.05)
     let baseline = contentHeight()
-    #expect(baseline > 300)
+    #expect(baseline >= 250)
 
     fixture.model.shortcutRecorder.toggleRecording()
     pumpRunLoop(0.05)

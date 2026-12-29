@@ -11,6 +11,12 @@ final class PopupPanel: NSPanel {
     false
   }
 
+  /// Honors the exact `PopupStackLayout` coordinates, including the close-button
+  /// overhang and multi-display placement, instead of clamping to the screen.
+  override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+    frameRect
+  }
+
   init(frame: NSRect) {
     super.init(
       contentRect: frame,
