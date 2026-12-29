@@ -201,7 +201,7 @@ final class WindowCaretToEndView: NSView {
     Self.removeNotificationObservers(observers)
   }
 
-  private static func removeNotificationObservers(_ observers: [NSObjectProtocol]) {
+  nonisolated private static func removeNotificationObservers(_ observers: [NSObjectProtocol]) {
     let center = NotificationCenter.default
     for observer in observers {
       center.removeObserver(observer)
