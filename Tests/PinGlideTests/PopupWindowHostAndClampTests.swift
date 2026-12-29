@@ -59,6 +59,9 @@ struct PopupWindowHostAndClampTests {
     #expect(host.visibleOrders == [42])
     let panel = try #require(host.panels[42])
     #expect(panel.frame == PopupStackLayout.panelFrame(for: cardFrame))
+    let aboveVisibleFrame = CGRect(x: 1_000, y: 10_000, width: 383, height: 167)
+    #expect(
+      panel.constrainFrameRect(aboveVisibleFrame, to: NSScreen.main) == aboveVisibleFrame)
     #expect(panel.contentView?.acceptsFirstMouse(for: nil) == true)
 
     let moved = cardFrame.offsetBy(dx: -12, dy: -20)
