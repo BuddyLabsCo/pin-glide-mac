@@ -348,6 +348,7 @@ export function projectSwiftPMViolations(projectYmlText, fileLabel = "project.ym
 function defaultRun(command, args, options = {}) {
   const result = spawnSync(command, args, {
     cwd: options.cwd ?? DEFAULT_ROOT,
+    env: options.env,
     encoding: "utf8",
     maxBuffer: 128 * 1024 * 1024,
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
@@ -551,14 +552,32 @@ export function collectNodeTestFiles(rootDir = DEFAULT_ROOT) {
   return files.sort();
 }
 
-export function runNodeTests({ rootDir = DEFAULT_ROOT, run = defaultRun, nodePath = process.execPath } = {}) {
+export const GITHUB_ENV_VARS = [
+  "GITHUB_ENV",
+  "GITHUB_PATH",
+  "GITHUB_OUTPUT",
+  "GITHUB_STEP_SUMMARY",
+];
+
+export function withoutGithubEnv(env = process.env) {
+  const stripped = { ...env };
+  for (const key of GITHUB_ENV_VARS) delete stripped[key];
+  return stripped;
+}
+
+export function runNodeTests({
+  rootDir = DEFAULT_ROOT,
+  run = defaultRun,
+  nodePath = process.execPath,
+  env = process.env,
+} = {}) {
   const files = collectNodeTestFiles(rootDir);
   if (files.length === 0) {
     throw new Error(
       "No Node test suites were found under scripts/core, scripts/quality, scripts/release, or packaging/macos.",
     );
   }
-  run(nodePath, ["--test", ...files], { cwd: rootDir });
+  run(nodePath, ["--test", ...files], { cwd: rootDir, env: withoutGithubEnv(env) });
   return { testFiles: files.length };
 }
 

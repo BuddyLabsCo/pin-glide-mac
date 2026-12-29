@@ -16,6 +16,7 @@ import {
   runQualityCheck,
   runSourceCheck,
   runStaticChecks,
+  runNodeTests,
   runTestGate,
   swiftLineViolations,
   validateBuildSettings,
@@ -408,6 +409,36 @@ test("runTestGate runs Node 24 suites plus ad-hoc signed xcodebuild test across 
     assert.ok(xcodebuildCall.args.includes("platform=macOS,arch=arm64"));
     assert.equal(runQualityCheck("static", { rootDir: root }).checkedSwiftFiles, 0);
     assert.throws(() => runQualityCheck("unknown", { rootDir: root }), /Unknown quality check/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("runNodeTests strips GitHub Actions file-command variables from the node --test environment", () => {
+  const root = makeRoot({ "scripts/quality/check.test.mjs": "// test\n" });
+  const calls = [];
+  const run = (command, args, options) => {
+    calls.push({ command, args, options });
+    return "";
+  };
+  try {
+    const result = runNodeTests({
+      rootDir: root,
+      run,
+      nodePath: "/node",
+      env: {
+        PATH: "/usr/bin",
+        CI: "true",
+        GITHUB_ENV: "/tmp/github-env",
+        GITHUB_PATH: "/tmp/github-path",
+        GITHUB_OUTPUT: "/tmp/github-output",
+        GITHUB_STEP_SUMMARY: "/tmp/github-step-summary",
+      },
+    });
+    assert.equal(result.testFiles, 1);
+    assert.equal(calls[0].command, "/node");
+    assert.deepEqual(calls[0].args, ["--test", "scripts/quality/check.test.mjs"]);
+    assert.deepEqual(calls[0].options.env, { PATH: "/usr/bin", CI: "true" });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

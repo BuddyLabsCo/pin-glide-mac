@@ -141,7 +141,7 @@ test("CLI exports DEVELOPER_DIR to stdout and GITHUB_ENV with --strict", () => {
     const missing = spawnSync(
       process.execPath,
       [SELECT_SCRIPT, "--no-xcode-select", "--applications-dir", join(dir, "missing")],
-      { encoding: "utf8", env: { ...process.env, CI: "" } },
+      { encoding: "utf8", env: { ...process.env, CI: "", GITHUB_ENV: "" } },
     );
     assert.notEqual(missing.status, 0);
     assert.match(missing.stderr, /No installed Xcode applications were found/);
@@ -160,7 +160,7 @@ test("CI=true enforces strict Xcode 26.x selection without requiring --strict", 
     const selected = spawnSync(
       process.execPath,
       [SELECT_SCRIPT, "--no-xcode-select", "--applications-dir", apps],
-      { encoding: "utf8", env: { ...process.env, CI: "true" } },
+      { encoding: "utf8", env: { ...process.env, CI: "true", GITHUB_ENV: "" } },
     );
     assert.equal(selected.status, 0, selected.stderr);
     assert.equal(selected.stdout.trim(), `DEVELOPER_DIR=${x262.developerDir}`);
@@ -171,7 +171,7 @@ test("CI=true enforces strict Xcode 26.x selection without requiring --strict", 
     const rejected = spawnSync(
       process.execPath,
       [SELECT_SCRIPT, "--no-xcode-select", "--applications-dir", only27],
-      { encoding: "utf8", env: { ...process.env, CI: "true" } },
+      { encoding: "utf8", env: { ...process.env, CI: "true", GITHUB_ENV: "" } },
     );
     assert.notEqual(rejected.status, 0);
     assert.match(rejected.stderr, /Xcode 26\.x is required in strict\/CI mode/);
