@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 @testable import PinGlide
 
@@ -264,7 +265,6 @@ final class SecondaryEnvironment {
   }
 }
 
-@MainActor
 final class RecordingDistributedCenter: DistributedNotificationCenter, @unchecked Sendable {
   struct Registration {
     let observer: NSObject
@@ -273,8 +273,20 @@ final class RecordingDistributedCenter: DistributedNotificationCenter, @unchecke
     let suspensionBehavior: DistributedNotificationCenter.SuspensionBehavior
   }
 
-  private(set) var registrations: [Registration] = []
-  private(set) var removedObservers: [NSObject] = []
+  private struct State {
+    var registrations: [Registration] = []
+    var removedObservers: [NSObject] = []
+  }
+
+  private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+  var registrations: [Registration] {
+    state.withLockUnchecked { $0.registrations }
+  }
+
+  var removedObservers: [NSObject] {
+    state.withLockUnchecked { $0.removedObservers }
+  }
 
   override func addObserver(
     _ observer: Any,
@@ -284,22 +296,30 @@ final class RecordingDistributedCenter: DistributedNotificationCenter, @unchecke
     suspensionBehavior: DistributedNotificationCenter.SuspensionBehavior
   ) {
     guard let object = observer as? NSObject else { return }
-    registrations.append(
-      Registration(
-        observer: object,
-        selector: aSelector,
-        name: aName,
-        suspensionBehavior: suspensionBehavior
-      ))
+    state.withLockUnchecked { state in
+      state.registrations.append(
+        Registration(
+          observer: object,
+          selector: aSelector,
+          name: aName,
+          suspensionBehavior: suspensionBehavior
+        ))
+    }
   }
 
   override func removeObserver(_ observer: Any) {
     guard let object = observer as? NSObject else { return }
-    removedObservers.append(object)
+    state.withLockUnchecked { state in
+      state.removedObservers.append(object)
+    }
   }
 
+  @MainActor
   func deliver(_ name: NSNotification.Name) {
-    guard let registration = registrations.last(where: { $0.name == name }) else { return }
+    let registration = state.withLockUnchecked { state in
+      state.registrations.last(where: { $0.name == name })
+    }
+    guard let registration else { return }
     _ = registration.observer.perform(
       registration.selector, with: NSNotification(name: name, object: nil))
   }
